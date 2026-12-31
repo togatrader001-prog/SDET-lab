@@ -14,7 +14,7 @@ function execute(payload){
    timer=setTimeout(()=>stop({ok:false,output:'Time limit reached. Check your loops or reload on a faster connection.'}),12000)
    worker.onmessage=e=>stop(e.data)
    worker.onerror=()=>stop({ok:false,output:'Runner unavailable. Check your connection and WebAssembly support.'})
-   worker.postMessage({i:payload.i,files:payload.contents.slice(0,2)})
+   worker.postMessage({i:payload.i,filter:payload.filter,files:payload.contents.slice(0,2)})
   }catch(e){stop({ok:false,output:e.message})}
  })
 }

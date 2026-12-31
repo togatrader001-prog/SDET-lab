@@ -7,41 +7,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SDET lab</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="./style.css?v=336c3587b199">
-<script defer src="./app.js?v=adb51a25b7fc"></script>
+<link rel="stylesheet" href="./style.css?v=c217632dd3d1">
+<script defer src="./app.js?v=0a06c613da5c"></script>
 </head><body>
 <header>
   <div class="logo"><svg width="43" height="37" viewBox="0 0 35 28" fill="#ed411a" aria-hidden="true"><path d="M0 26 13 2h7L7 26zm11 0L24 2h7L18 26zm11 0 9-16 4 7-5 9z"/></svg>SDET lab</div>
-  <button id="switchMode">Browser editor ↗</button>
   <div class="tools"><button id="help">How it works</button><button id="notes">My notes ↗</button></div>
 </header>
 <div id="course" class="layout"></div>
-<div id="bench" class="layout" hidden>
-<aside>
-  <div class="cap between">Chapter 01 <span> / 02 labs</span></div>
-  <div class="big">01</div>
-  <h2>Foundations</h2>
-  <nav aria-label="Exercises">
-  <button id="lab0"><i>01</i>Free shipping at $50</button>
-  <button id="lab1"><i>02</i>One order, two events</button>
-  </nav>
-  <section class="steps"><div class="cap between">Checklist <span id="count"></span></div><div id="checks"></div><button id="saveSteps">Save steps and code</button></section>
-  <div class="barcode"></div><div class="cap between">SDET / JS <span>Browser</span></div>
-</aside>
-<main>
-  <div class="between cap"><span id="crumb">Labs / 01 / Checkout</span><span id="saved" role="status">Loading…</span></div>
-  <h1 id="title">Free shipping at $50</h1>
-  <p id="question"></p>
-  <div id="mobile"><button id="showCode">Editor</button><button id="showVisual">Visual guide</button><button id="showSteps">Steps</button></div>
+<div id="bench" hidden>
   <div class="work">
     <section class="left">
-      <div class="top between"><div class="cap">Editor</div><button id="save" title="Ctrl+S">Save copy</button></div>
+      <div class="top between"><span class="cap" id="saved" role="status"></span><button id="save" title="Ctrl+S">Save copy</button></div>
       <div class="tabs"><button id="test">practice.test.mjs</button><button id="source">checkout.mjs</button></div>
       <div id="editor"></div>
       <div class="runbar between"><button id="run">▶ &nbsp; Run tests</button><span>Ctrl + Enter</span><button id="copy">Copy code</button></div>
       <div class="bottom">
-        <div class="between"><span class="cap">Test output</span><span id="result" role="status">Ready</span></div>
-        <code class="cmd">› practice.test.mjs · Browser runner</code>
+        <div class="between"><span class="cap">Terminal · Browser</span><span id="result" role="status">Ready</span></div>
+        <form id="terminal"><span>›</span><input id="command" aria-label="Test command" autocomplete="off" spellcheck="false" autocapitalize="off"><button>Enter ↵</button></form>
         <pre id="out" tabindex="0" aria-label="Test output"></pre>
       </div>
     </section>
@@ -50,11 +33,11 @@
         <div class="between cap"><span id="axis">Expected shipping fee</span><span id="unit">USD</span></div>
         <div id="chart"></div><div id="reading" aria-live="polite"></div><div id="points" aria-label="Inspect a sample"></div>
       </div>
-      </details><div class="tabs reference"><button id="guide">Worked answer</button><button id="task">Your task</button></div>
-      <div id="reader" tabindex="0"></div>
+      </details>
+      <div id="reader"></div>
+      <details id="legacy"><summary>Editor checklist &amp; notes</summary><div id="checks"></div><textarea id="scratch" aria-label="Editor notes"></textarea></details>
     </section>
   </div>
-</main></div>
+</div>
 <dialog><div class="between"><h2 id="heading"></h2><button id="close">Close ×</button></div><div id="detail"></div></dialog>
 </body></html>
-

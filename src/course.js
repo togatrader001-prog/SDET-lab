@@ -49,36 +49,15 @@ function lessonBody(l,step,i){
  <h3>Independent challenge</h3><p>${l.challenge}</p>
  <details><summary>Check your prediction</summary><p>${l.check}</p></details>`
 }
-export function startCourse({modal,open,measure,activeIndex}){
+export function startCourse({modal,open}){
  const course=$('course'),bench=$('bench')
- const oldNotes=$('notes').onclick,oldHelp=$('help').onclick
  let i=0,step=0
  const complete=j=>phases.every((_,s)=>read(j+'-'+s)==='1')
- let position=0
- async function editor(index){
-  if(!await open(index))return
-  position=scrollY
-  course.hidden=true;bench.hidden=false
-  $('switchMode').textContent='← Course'
-  $('notes').onclick=oldNotes
-  $('help').onclick=oldHelp
-  requestAnimationFrame(measure)
-  scrollTo(0,0)
- }
- $('switchMode').onclick=()=>{
-  if(bench.hidden) editor(i<2?i:activeIndex())
-  else {
-   course.hidden=false;bench.hidden=true
-   restoreHeader()
-   scrollTo(0,position)
-  }
- }
  function restoreHeader(){
-  $('switchMode').textContent=i<2?'Browser editor ↗':'Editors 01–02 ↗'
   $('help').onclick=()=>modal('Using the course',[
    'Learn with the diagram, then open Practice beside VS Code. Run the commands in your local SDET Labs kit. Review includes a question and a new challenge.',
    'The diagram simulates the lesson. It cannot see your terminal. Tick each stage yourself. Progress, notes and explanations stay in this browser. Avoid private data.',
-   'Lessons 01 and 02 also have a browser editor. Its code, notes and checklist are separate from the course and your VS Code files.'
+   'Code runs the current lesson in an isolated browser. Type help in its terminal for commands. The browser supports synchronous JavaScript and a subset of Node and Vitest assertions. Use VS Code for installed packages, TypeScript and full shell access.'
   ])
   $('notes').onclick=()=>{
    modal('Lesson '+num(i)+' notes',['Saved automatically on this device while storage is available.'])
@@ -90,40 +69,56 @@ export function startCourse({modal,open,measure,activeIndex}){
   }
  }
  function route(){
-  const match=location.hash.match(/^#lesson-([1-5])(?:-([1-3]))?$/)
+  const match=location.hash.match(/^#lesson-([1-5])(?:-([1-3]|code))?$/)
   const last=read('last').match(/^([0-4])-([0-2])$/)
   i=match?Number(match[1])-1:last?Number(last[1]):0
-  step=match?Number(match[2]||1)-1:last?Number(last[2]):0
+  step=match?.[2]==='code'?3:match?Number(match[2]||1)-1:last?Number(last[2]):0
+  if(bench.parentNode!==document.body)document.body.append(bench)
   bench.hidden=true;course.hidden=false
   restoreHeader()
   const l=lessons[i]
   course.innerHTML=`<aside>
   <div class="cap between">Testing path <span id="total"></span></div>
   <div class="big">${num(i)}</div><h2>${i<4?'Foundations':'Test doubles'}</h2>
-  <div class="routeList">${lessons.map((x,j)=>`<a href="#lesson-${j+1}" ${i===j?'aria-current="page"':''}><b>${num(j)}</b> ${x.title}<span></span></a>`).join('')}</div>
+  <div class="routeList">${lessons.map((x,j)=>`<a href="#lesson-${j+1}${step===3?'-code':''}" ${i===j?'aria-current="page"':''}><b>${num(j)}</b> ${x.title}<span></span></a>`).join('')}</div>
   <label class="mobileRoute">Lesson <select id="lessonSelect" aria-label="Choose lesson">${lessons.map((x,j)=>`<option value="${j+1}" ${i===j?'selected':''}>${num(j)} / ${x.title}</option>`).join('')}</select></label>
   <div class="barcode"></div><div class="cap between">SDET / JS + TS <span>VS Code</span></div></aside>
   <main><div class="cap between"><span>Lesson ${num(i)} / 05 · ${i<2?'Node': 'Vitest'}</span><span id="persist">This device</span></div>
   <h1>${l.title}</h1><p class="lead">${l.question}</p>
-  <div class="phase">${phases.map((x,s)=>`<a href="#lesson-${i+1}-${s+1}" ${step===s?'aria-current="step"':''}>${x}<span></span></a>`).join('')}</div>
-  <div class="spread"><article>${lessonBody(l,step,i)}
+  <div class="phase">${[0,1,3,2].map(s=>`<a href="#lesson-${i+1}-${s===3?'code':s+1}" ${step===s?'aria-current="step"':''}>${phases[s]||'Code'}<span></span></a>`).join('')}</div>
+  ${step===3?'<div id="workspace"></div>':`<div class="spread"><article>${lessonBody(l,step,i)}
   <footer><label><input type="checkbox" id="done"> ${['I can trace the rule','I ran and explained the test','I tried the challenge'][step]}</label>
   ${step<2?`<a href="#lesson-${i+1}-${step+2}">${phases[step+1]} →</a>`:i<4?`<a href="#lesson-${i+2}">Lesson ${num(i+1)} →</a>`:'<button id="summary">My progress →</button>'}</footer>
   </article>
   <details class="simulation" ${step===0||innerWidth>915?'open':''}><summary>Visual guide <small>Simulation</small></summary><div id="sim"></div></details>
-  </div></main>`
-  save('last',i+'-'+step)
-  $('lessonSelect').onchange=e=>{location.hash='lesson-'+e.target.value}
+  </div>`}</main>`
+  save('last',i+'-'+(step===3?1:step))
+  $('lessonSelect').onchange=e=>{location.hash='lesson-'+e.target.value+(step===3?'-code':'')}
   function progress(){
-   $('done').checked=read(i+'-'+step)==='1'
+   if($('done')) $('done').checked=read(i+'-'+step)==='1'
    const count=lessons.filter((_,j)=>complete(j)).length
    $('total').textContent=count+' / 5 done'
    if($('persist').textContent!=='Storage unavailable')$('persist').textContent=count+' / 5 done here'
    Array.from($('lessonSelect').options).forEach((opt,j)=>opt.textContent=num(j)+' / '+lessons[j].title+(complete(j)?' ✓':''))
    course.querySelectorAll('.routeList span').forEach((el,j)=>el.textContent=complete(j)?'✓':j===i?'→':'')
-   course.querySelectorAll('.phase span').forEach((el,s)=>el.textContent=read(i+'-'+s)==='1'?' ✓':'')
+   course.querySelectorAll('.phase span').forEach((el,s)=>el.textContent=read(i+'-'+[0,1,3,2][s])==='1'?' ✓':'')
   }
   progress()
+  if(step===3){
+   $('workspace').append(bench)
+   bench.hidden=false
+   const hint=[
+    'Use Run tests or enter node --test. The guide checks your latest checkout code separately.',
+    'Try each replay test separately. The guide counts calls to your shipping function.',
+    'Enter vitest run -t "free shipping boundary" to filter. Enter vitest watch, then use Save & run after editing. Enter q to stop.',
+    'This is a JavaScript adaptation of the range exercise. Edit the test here. Your GitHub clone stays unchanged.',
+    'This browser copy uses service.js. Narrow the first condition there after you see the failure.'
+   ][i]
+   $('reader').innerHTML='<p>'+escape(hint)+'</p><h3>Worked answer</h3><p>'+escape(l.assignment)+'</p>'+code(l.answer)+steps(l.lines)+'<details><summary>Failure and fix</summary><p>'+escape(l.why)+'</p>'+code(l.fix)+'</details>'
+   open(i)
+   scrollTo(0,0)
+   return
+  }
   $('done').onchange=e=>{save(i+'-'+step,e.target.checked?'1':'0');progress()}
   if($('summary'))$('summary').onclick=()=>modal('My progress',lessons.map((x,j)=>x.title+' · '+phases.filter((_,s)=>read(j+'-'+s)==='1').length+' / 3 stages'))
   if(step===2){

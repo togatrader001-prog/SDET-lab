@@ -4,6 +4,34 @@ const label=(x,y,text,color=paper,size=14)=>'<text x="'+x+'" y="'+y+'" fill="'+c
 const dot=(x,y,color,r=5)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'"/>'
 const svg=body=>'<svg viewBox="0 0 432 174" aria-hidden="true" font-family="Consolas,monospace">'+body+'</svg>'
 const cash=n=>'$'+(n/100).toFixed(2)
+export const expected=[[500,0,0],[1,1,1,1],[500,0,0],[false,true,true,true,false],['$5.00','Free','Unavailable']]
+export function visual(lab,run){
+ const sample=run?.observed
+ const options=[['$49.99','$50.00','$50.01'],['One event','Retry','Subscription'],['$49.99','$50.00','$50.01'],['9','10','15','20','21'],['500 cents','0 cents','null']][lab]
+ $('axis').textContent=['Shipping fee','Payment → fulfillment','Shipping fee','Price in range','Carrier quote'][lab]
+ $('unit').textContent=['USD','E1 / A','USD','10 – 20','33602'][lab]
+ $('mode').textContent=run?(sample?'Rule + last run':'Sample unavailable'):'Expected behavior'
+ function paint(){
+  const p=visual.choice[lab]
+  Array.from($('points').children).forEach((b,j)=>b.setAttribute('aria-pressed',j===p))
+  if(lab<3)return (lab===1?worker:checkout)(sample,p)
+  const wanted=expected[lab]
+  $('chart').innerHTML=svg(options.map((v,j)=>{
+   const x=(j+.5)*432/options.length
+   const tint=sample&&sample[j]!==wanted[j]?orange:cyan
+   return label(x,38,v,j===p?orange:paper)+dot(x,80,tint,j===p?12:6)+label(x,130,String(wanted[j]),tint)
+  }).join(''))
+  $('reading').textContent='Expected '+wanted[p]+(sample?' · Got '+sample[p]+(sample[p]===wanted[p]?' ✓':' ≠ expected'):'')
+ }
+ $('points').replaceChildren(...options.map((x,j)=>{
+  const b=document.createElement('button')
+  b.textContent=x
+  b.onclick=()=>{visual.choice[lab]=j;paint()}
+  return b
+ }))
+ paint()
+}
+visual.choice=[1,1,1,3,1]
 function checkout(sample,point) {
   const prices=[4999,5000,5001], fees=[500,0,0], xs=[59,216,373]
   const y=fee=>127-fee*85/500
@@ -52,22 +80,3 @@ function worker(sample,point) {
   $('chart').innerHTML=svg(drawing)
   $('reading').textContent=(point===2?'Via subscription':'Direct call')+' · '+events+' event'+(events===1?'':'s')+' · Expect 1 shipment'+(sample?' · Got '+actual:'')
 }
-export function visual(lab,run){
-  const sample=run?.observed
-  $('axis').textContent=lab?'Payment → fulfillment':'Expected shipping fee'
-  $('unit').textContent=lab?'E1 / A':'USD'
-  $('mode').textContent=run?(sample?'Rule + last run':'Sample unavailable'):'Expected behavior'
-  const options=lab?['One event','Retry','Subscription']:['$49.99','$50.00','$50.01']
-  const paint=()=>{
-    for(const [i,b] of [...$('points').children].entries()) b.setAttribute('aria-pressed',i===visual.choice[lab])
-    ;(lab?worker:checkout)(sample,visual.choice[lab])
-  }
-  $('points').replaceChildren(...options.map((text,i)=>{
-    const button=document.createElement('button')
-    button.textContent=text
-    button.onclick=()=>{visual.choice[lab]=i;paint()}
-    return button
-  }))
-  paint()
-}
-visual.choice=[1,1]

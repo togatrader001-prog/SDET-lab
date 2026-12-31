@@ -75,3 +75,26 @@
 #quiz{flex-direction:column}
 }
 @media(max-width:370px){header{flex-wrap:wrap;height:auto;min-height:54px;gap:3px}.logo{font-size:14px}#switchMode,.tools{font-size:11px}}
+
+#bench .work{margin:0;min-height:600px;height:calc(100svh - 330px)}
+#bench .right{overflow:auto;display:block}
+#bench details{margin:0}
+#bench .bottom{height:195px}
+#terminal{display:flex;gap:7px;align-items:center;color:#ffae82;font:14px var(--mono)}
+#command{font:inherit;background:transparent;color:var(--ink);border:0;min-width:0;flex:1;padding:6px 2px}
+#command::placeholder{color:#b2c3c9}
+#terminal button{font:inherit;padding:6px}
+#out{overflow-wrap:anywhere}
+#checks label{display:block;padding:6px}
+#bench .snippet pre{background:var(--code);border:0}
+#reader{overflow-wrap:anywhere}
+#bench #reader details{margin:15px 0}
+@media(max-width:915px){
+ #bench .work{display:block;height:auto}
+ #bench .left{height:clamp(540px,calc(100svh - 260px),780px)}
+ #bench .right{margin-top:16px}
+ #bench .bottom{padding:12px;height:180px;gap:4px}
+ #course .phase{gap:6px}
+ #course .phase a{font-size:14px}
+ #bench .tabs{padding:0 8px}
+}

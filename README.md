@@ -13,11 +13,11 @@ Start in **Learn** and explore the simulation. Open **Practice** alongside VS Co
 
 The PowerShell assignments assume the separate SDET Labs practice kit with its installed dependencies and GitHub practice clones. This repository includes standalone starter files for the first two exercises only.
 
-The optional browser editor covers lessons 01 and 02. On phones use Editor, Visual guide and Steps. On desktop use Ctrl+Enter to run or Ctrl+S to save. The editor and course keep separate notes and progress in this browser profile. Avoid sensitive data. Clearing site storage deletes the saved copy.
+Open **Code** in any lesson to edit the test and implementation. Run tests or enter `help` in the browser terminal. On desktop use Ctrl+Enter to run or Ctrl+S to save. The editor stores each lesson’s files separately on this device. Avoid sensitive data. Clearing site storage deletes the saved copy.
 
 ## Browser execution
 
-The editor uses CodeMirror. JavaScript runs in QuickJS WebAssembly in a web worker. A small compatibility layer supports synchronous test functions, equality checks for primitives and plain objects/arrays, and EventEmitter on/emit. This is not a complete Node runtime. The diagram samples the implementation in a separate context. A passing starter and a failing visual check can coexist.
+The editor uses CodeMirror. JavaScript runs in QuickJS WebAssembly in a web worker. A small compatibility layer supports synchronous test functions, equality checks for primitives and plain objects/arrays, and EventEmitter on/emit. Lessons 03–05 support selected Vitest assertions, name filtering and rerunning on explicit save. Lessons 04 and 05 have JavaScript adaptations. Use VS Code for a full shell, TypeScript and the installed Node and Vitest tools. The diagram samples the implementation in a separate context. A passing starter and a failing visual check can coexist.
 
 The original practice files in exercises/ also run with Node 24. From either exercise directory run `node --test practice.test.mjs`. Work on your own copy.
 

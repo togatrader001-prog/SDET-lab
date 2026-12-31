@@ -3,9 +3,24 @@ import {newQuickJSWASMModuleFromVariant} from 'quickjs-emscripten-core'
 
 // These small teaching adapters run entirely inside the guest JavaScript runtime.
 const modules={
+ 'vitest':`
+ import {test} from 'node:test'
+ import {equal,deepEqual} from 'node:assert/strict'
+ export {test,test as it}
+ export function expect(actual){
+   return {
+    toBe(expected){equal(actual,expected)},
+    toEqual(expected){deepEqual(actual,expected)},
+    toStrictEqual(expected){deepEqual(actual,expected)},
+    toBeTruthy(){equal(Boolean(actual),true)},
+    toBeFalsy(){equal(Boolean(actual),false)},
+    toBeNull(){equal(actual,null)}
+   }
+ }`,
  'node:test':`
  export function test(name,fn){
    if(typeof fn!=='function')throw TypeError('Supply a test name and a function.')
+   if(report.filter&&!String(name).includes(report.filter)){report.skipped++;return}
    try {
      const value=fn()
      if(value?.then)throw Error('This browser exercise supports synchronous tests only.')
@@ -13,7 +28,7 @@ const modules={
      report.lines.push('✓ '+name)
    } catch (error) {
      report.failed++
-     report.lines.push('✗ '+name+'\\n  '+String(error)+'\\n'+(error?.stack||'').split('\\n').filter(s=>s.includes('.mjs')).slice(0,3).join('\\n'))
+     report.lines.push('✗ '+name+'\\n  '+String(error)+'\\n'+(error?.stack||'').split('\\n').filter(s=>s.includes('.mjs')||s.includes('.js:')).slice(0,3).join('\\n'))
    }
  }
  export default test`,
@@ -60,13 +75,18 @@ const samples=[
    }
   }`
 ]
-function run(engine,i,files,sample){
+samples.push(samples[0],
+ `import {isPriceInRange} from './core.js'
+  report.values=[9,10,15,20,21].map(p=>isPriceInRange(p,10,20))`,
+ `import {shippingLabel} from './service.js'
+  report.values=[500,0,null].map(n=>shippingLabel('33602',()=>n))`)
+function run(engine,i,files,sample,filter=''){
  const runtime=engine.newRuntime()
  runtime.setMemoryLimit(16*1024*1024)
  runtime.setMaxStackSize(512*1024)
  const deadline=Date.now()+1700
  runtime.setInterruptHandler(()=>Date.now()>deadline)
- const source=i?'worker.mjs':'checkout.mjs'
+ const source=['checkout.mjs','worker.mjs','checkout.mjs','core.js','service.js'][i]
  runtime.setModuleLoader(name=>{
   if(name===source||name==='./'+source)return files[1]
   if(Object.hasOwn(modules,name))return modules[name]
@@ -83,24 +103,24 @@ function run(engine,i,files,sample){
   try{return type==='global'?vm.dump(r.value):undefined}finally{r.value.dispose()}
  }
  try {
-  evaluate(`globalThis.report={lines:[],passed:0,failed:0}
+  evaluate(`globalThis.report={lines:[],passed:0,failed:0,skipped:0,filter:${JSON.stringify(filter)}}
    globalThis.console={log:(...args)=>report.lines.push(args.join(' '))};void 0`,'setup','global')
-  evaluate(sample?samples[i]:files[0],sample?'visual.mjs':'practice.test.mjs','module')
+  evaluate(sample?samples[i]:files[0],sample?'visual.mjs':i<2?'practice.test.mjs':'practice.test.js','module')
   return JSON.parse(evaluate('JSON.stringify(report)','result','global'))
  } finally {vm.dispose();runtime.dispose()}
 }
-self.onmessage=async({data:{i,files}})=>{
+self.onmessage=async({data:{i,files,filter}})=>{
  let ok=false,output='',observed=null
  try{
   const engine=await newQuickJSWASMModuleFromVariant(variant)
   try{
-   const {passed,failed,lines}=run(engine,i,files,false)
+   const {passed,failed,lines,skipped}=run(engine,i,files,false,filter)
    ok=passed>0 && failed===0
-   output=lines.join('\n')+'\n'+(passed+failed?passed+' passed · '+failed+' failed':'No tests found.')
+   output=lines.join('\n')+'\n'+(passed+failed?passed+' passed · '+failed+' failed':'No tests found.')+(skipped?' · '+skipped+' skipped':'')
   }catch(e){output=e.message}
   try{
    const {values}=run(engine,i,files,true)
-   if(Array.isArray(values)&&values.length===(i?4:3)&&values.every(Number.isFinite))observed=values
+   if(Array.isArray(values)&&values.length===[3,4,3,5,3][i]&&values.every(v=>i===3?typeof v==='boolean':i===4?typeof v==='string'&&v.length<80:Number.isFinite(v)))observed=values
   }catch{}
  }catch(e){output=e.message}
  self.postMessage({ok,output:output.slice(0,40000),observed})
