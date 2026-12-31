@@ -7,15 +7,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SDET lab</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="./style.css?v=44eb8c8f1362">
-<script defer src="./app.js?v=3ae114c9f6c0"></script>
+<link rel="stylesheet" href="./style.css?v=336c3587b199">
+<script defer src="./app.js?v=adb51a25b7fc"></script>
 </head><body>
 <header>
   <div class="logo"><svg width="43" height="37" viewBox="0 0 35 28" fill="#ed411a" aria-hidden="true"><path d="M0 26 13 2h7L7 26zm11 0L24 2h7L18 26zm11 0 9-16 4 7-5 9z"/></svg>SDET lab</div>
-  <strong>Workbench</strong>
+  <button id="switchMode">Browser editor ↗</button>
   <div class="tools"><button id="help">How it works</button><button id="notes">My notes ↗</button></div>
 </header>
-<div class="layout">
+<div id="course" class="layout"></div>
+<div id="bench" class="layout" hidden>
 <aside>
   <div class="cap between">Chapter 01 <span> / 02 labs</span></div>
   <div class="big">01</div>

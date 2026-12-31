@@ -1,6 +1,6 @@
 import {build} from 'esbuild'
 import {createHash} from 'node:crypto'
-import {readFileSync,writeFileSync,copyFileSync,mkdirSync,existsSync} from 'node:fs'
+import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 const read = file => readFileSync(file,'utf8').replaceAll('\r','')
 mkdirSync('docs',{recursive:true})
@@ -23,7 +23,7 @@ for(const file of Object.keys(results.metafile.inputs)){
  if(!licenses.has(name))throw Error('Missing license for '+dir)
 }
 writeFileSync('docs/licenses.txt',[...licenses].map(([name,text])=>name+'\n'+text).join('\n\n'))
-copyFileSync('src/style.css','docs/style.css')
+writeFileSync('docs/style.css',read('src/style.css')+'\n'+read('src/course.css').trimEnd()+'\n')
 const html=read('src/index.html').replace(/\.\/(style\.css|app\.js)"/g,(_,file)=>{
   const version=createHash('sha256').update(readFileSync('docs/'+file)).digest('hex').slice(0,12)
   return `./${file}?v=${version}"`

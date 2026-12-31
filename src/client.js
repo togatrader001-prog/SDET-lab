@@ -1,4 +1,5 @@
 import { basicSetup } from 'codemirror'
+import { startCourse } from './course.js'
 import { EditorState } from '@codemirror/state'
 import { Decoration, EditorView, keymap, ViewPlugin } from '@codemirror/view'
 import { javascript } from '@codemirror/lang-javascript'
@@ -140,12 +141,12 @@ function checklist(){
   }))
   count()
 }
-function selectLab(i){
+async function selectLab(i){
   if(busy)return
   if(records[lab].opened && i!==lab && dirty(current())){
     if(!confirm('Save this practice copy before switching labs? Cancel keeps you here.')) return
-    action(false).then(()=>{if(!dirty(current()))selectLab(i)})
-    return
+    await action(false)
+    if(dirty(current()))return
   }
   if(records[lab].opened)records[lab].editors[tab]=view.state
   lab=i
@@ -241,7 +242,7 @@ function connect(){
     'Ctrl+S saves. Ctrl+Enter runs. Escape then Tab leaves the editor. Copy code copies the active file. On a phone, switch between the editor, guide and checklist using the three buttons above the editor.'])
   $('close').onclick=()=>dialog.close()
   window.addEventListener('keydown',event=>{
-    if(!(event.ctrlKey||event.metaKey))return
+    if($('bench').hidden||!(event.ctrlKey||event.metaKey))return
     if(event.key.toLowerCase()==='s'){event.preventDefault();action(false)}
     if(event.key==='Enter'&&!dialog.open){event.preventDefault();action(true)}
   },true)
@@ -251,4 +252,11 @@ request('load').then(data=>{
   records=data.map((item,i)=>({...item,base:[...item.contents],editors:[editorState(item.contents[0],'practice.test.mjs'),editorState(item.contents[1],descriptions[i].source)]}))
   connect()
   selectLab(0)
-}).catch(error=>{$('saved').textContent=error.message})
+}).catch(error=>{$('saved').textContent=error.message}).finally(()=>{
+  startCourse({modal, open:async i=>{
+    if(!records){modal('Browser editor unavailable',[$('saved').textContent]);return false}
+    if(busy)return false
+    await selectLab(i)
+    return lab===i
+  },measure:()=>view.requestMeasure(),activeIndex:()=>lab})
+})

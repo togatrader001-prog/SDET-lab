@@ -1,0 +1,102 @@
+const node = 'node --test practice.test.mjs'
+const vitest = '..\\node_modules\\.bin\\vitest.cmd '
+const cart = 'const shipping = subtotal > 5000 ? 0 : 500\nreturn subtotal + shipping'
+const fix = 'const shipping = subtotal >= 5000 ? 0 : 500'
+const js = 'practice.test.mjs'
+const ts = 'practice.test.ts'
+export const lessons = [
+{
+ title:'Free shipping at $50', topic:'Boundary values', folder:'01-checkout', file:js, source:'checkout.mjs',
+ question:'What does a one-cent difference do to the final bill?',
+ rule:'A $5 fee disappears at $50, including exactly $50. A boundary is where a rule changes. Pick the closest possible input on each side and the exact point where the change happens.',
+ explore:'Start at $49.99. Predict the total before moving one cent to the right. Why might a larger cart cost less?',
+ code:cart,
+ trace:['subtotal is an integer number of cents. The question mark chooses the first value when the comparison is true and the second when it is false.','The caller gets the total bill, so your assertion needs the cart plus the fee.'],
+ run:node, starter:'The $10 cart comes back as $15. Both > and >= charge shipping here, so one green test tells us nothing about equality.',
+ assignment:'Append one test with three assertions. Keep the original test and leave checkout.mjs alone until you see the failure.',
+ answer:STARTERS[0].answer.split('```')[1].slice(3).trim(),
+ lines:['test registers a named example. Node calls the function between the braces.','At 4,999 the fee still applies. The actual value goes first, followed by 5,499.','At 5,000 the expected total is the subtotal. A failed assertion stops this test here.','At 5,001 shipping remains free. This line runs after the equality case passes.','Close the function body, then close the call to test.'],
+ failure:'Expected 5000   •   Actual 5500', why:'The 500-cent difference is exactly one fee. At equality the strict comparison is false, so the code adds 500.',
+ fix, edit:'Replace the shipping calculation in checkout.mjs. Save both files and repeat the same command.', green:'2 tests pass. Confirm the original $10 case still passes.',
+ quiz:'Which single input distinguishes > 5000 from >= 5000?', choices:['4999','5000','5001'], correct:1,
+ explain:'Both operators agree everywhere except equality. A test above the threshold alone cannot catch this bug.',
+ interview:'Why use three assertions if one catches the defect?', model:'Equality catches this defect. The neighbors also guard the paid and free sides if the threshold changes.',
+ challenge:'A loyalty bonus begins at 2,000 points. Pick the smallest set of nearby whole numbers to guard both sides.', check:'1,999 earns nothing. 2,000 and 2,001 earn the bonus.'
+},
+{
+ title:'One order, two events',topic:'Idempotency',folder:'02-worker',file:js,source:'worker.mjs',
+ question:'If payment E1 arrives twice, how many times should order A ship?',
+ rule:'A retry carries the same event ID even when it arrives as a new object. Processing it again should leave the shipping log unchanged. That property is called idempotency.',
+ explore:'Replay E1, then switch to the subscription. Disconnect the listener and see which test notices.',
+ code:"const seen = new Set()\nfunction handle(event) {\n  fulfill(event.orderId)\n}\nsource.on('paid', handle)",
+ trace:['A Set can remember unique payment IDs for this worker. The starter creates it but never reads or writes it.','handle receives one payment object.','Every call sends the order to fulfillment.','The brace ends handle.','Inside listen, the source connects paid events to handle. A direct call skips that connection.'],
+ run:node,starter:'The starter calls handle once and records A once. The same code could still ship every retry.',
+ assignment:'Append the direct test first and run it. Then append the subscription test and run both before editing the worker. The starter already imports EventEmitter and defines payment.',
+ answer:STARTERS[1].answer.split('```')[1].slice(3).trim(),
+ lines:['Create an empty shipped array in each test so earlier calls cannot leak into the next one.','createWorker takes a function. Each time the worker fulfills an order, push records its ID.','Call handle twice. The spread copies payment into a different object with the same ID.','deepEqual checks the whole list. A count alone could let the wrong order through.','In the second test, create a local EventEmitter and call listen to connect it.','Each emit delivers a paid event synchronously. The final assertion also catches a missing or misspelled subscription.'],
+ failure:"Expected ['A']   •   Actual ['A', 'A']",why:'Both paths deliver two messages. The worker sends both to fulfillment. An empty array in only the second test would point to wiring instead.',
+ edit:'Replace only the body of handle in worker.mjs. Check the event ID before fulfillment and record it after success. Save and rerun.',
+ fix:'if (seen.has(event.id)) return\nfulfill(event.orderId)\nseen.add(event.id)',green:'3 tests pass. This Set lasts for one worker instance.',
+ quiz:'Which test would catch a listener registered for pay instead of paid?',choices:['Direct calls only','Subscription only','Both tests'],correct:1,
+ explain:'Direct calls skip the listener. The source test would record no shipments.',
+ interview:'Does this prove the order stays safe after a restart?',model:'No. A new instance creates an empty Set. A restart test would need persistent state and a second instance.',
+ challenge:'Send E2 for order B after both copies of E1. Predict the complete log and add the assertion.',check:"Expect ['A', 'B']. A guard that blocks every payment after the first would fail."
+},
+{
+ title:'Switch to Vitest',topic:'CLI & watch mode',folder:'02b-vitest',file:'practice.test.js',source:'checkout.mjs',
+ question:'Can you isolate one failing example and watch it turn green on save?',
+ rule:'Keep the checkout rule fixed while you change runners. Vitest can run a file once, select one test by name, or stay open and rerun on save. Start with the fresh copy in this folder.',
+ explore:'Try the name filter. Switch to watch mode and simulate saving the fix. Compare the number of tests that actually ran.',
+ code:"import { test, expect } from 'vitest'\nexpect(total(1000)).toBe(1500)",
+ trace:['Vitest supplies both the test function and the assertion helper. The starter also imports total from the local checkout file.','Node’s assert.equal(actual, expected) becomes expect(actual).toBe(expected) for these numbers. Calling expect alone makes no comparison.'],
+ run:vitest+'run practice.test.js',starter:'The file runs once, prints one passing test and returns control to PowerShell.',
+ assignment:'Add the boundary test below the starter. Run the file, then use the name filter below to isolate the new failure.',
+ answer:"test('free shipping boundary', () => {\n  expect(total(4999)).toBe(5499)\n  expect(total(5000)).toBe(5000)\n  expect(total(5001)).toBe(5001)\n})",
+ lines:['The quoted test name is also the text matched by the CLI filter.','Pass the returned number to expect and put the predicted bill in toBe.','Equality is the first point where the two comparisons disagree.','The upper neighbor protects the free side. Close the callback and the test call.'],
+ focus:vitest+'run practice.test.js -t "free shipping boundary"',watch:vitest+'watch practice.test.js',
+ failure:'Expected 5000   •   Received 5500',why:'The filtered run skips the original test. A skipped test is unverified in that run. The extra 500 cents still comes from checkout.',
+ edit:'Start watch mode below. In this folder’s checkout.mjs replace the shipping calculation, save and observe the rerun. Press q to quit.',
+ fix, green:'2 tests pass in the unfiltered watch run. Run the whole file once more after quitting.',
+ quiz:'What does a passing filtered run prove?',choices:['Every test passed','Only matching tests passed','Watch mode started'],correct:1,
+ explain:'The file filter chooses where to look. The -t filter selects test names inside that file.',
+ interview:'When would you choose run over watch?',model:'Use run for a repeatable command that exits, such as CI. Watch is useful during edits when you want immediate feedback.',
+ challenge:'Use -t "small cart" with the same file. Predict the result and compare it to an unfiltered run.',check:'One passes and the boundary case is skipped. The full run executes both.'
+},
+{
+ title:'Two inclusive limits',topic:'Reading unfamiliar code',folder:'Additional Labs',file:'06-price-range/practice.test.ts',source:'core.js · isPriceInRange',
+ question:'Which prices expose a mistake at either end of a range?',
+ rule:'A filter includes both 10 and 20. A middle price gives no evidence about either endpoint. Read the original function in the local GitHub Practice folder, then design your own examples.',
+ explore:'Select a price and try a strict lower or upper comparison. Look for the smallest change that causes a disagreement.',
+ code:'isPriceInRange(price, min, max)\nprice >= min\nprice <= max',
+ trace:['The first argument moves. Hold min and max fixed so each result has one clear cause.','The lower comparison accepts equality.','The upper comparison also accepts equality. The function combines both conditions with &&, so both must hold.'],
+ link:'https://github.com/mosh-hamedani/javascript-testing-starter/blob/5ee987afb4ce7827c330f216bd51f7e188603a12/src/core.js#L45-L47',
+ run:vitest+'run 06-price-range',starter:'The middle price 15 passes. Even two strict comparisons would pass that test.',
+ assignment:'Keep the GitHub clone unchanged. Append the four checks to your practice file. The original function is correct, so both tests should pass. Then deliberately change only the prediction for 20 to false and rerun.',
+ answer:"it('includes both endpoints and rejects outside neighbors', () => {\n  expect(isPriceInRange(9, 10, 20)).toBe(false)\n  expect(isPriceInRange(10, 10, 20)).toBe(true)\n  expect(isPriceInRange(20, 10, 20)).toBe(true)\n  expect(isPriceInRange(21, 10, 20)).toBe(false)\n})",
+ lines:['it names the behavior just like test.','9 is one whole unit below the minimum.','10 catches a strict lower comparison.','20 independently catches a strict upper comparison.','21 proves the filter actually stops above 20. Close the test.'],
+ failure:'Deliberate prediction error · Expected false   •   Received true',why:'Read the contract before touching production code. The endpoint belongs in the range. This time the expectation is wrong.',
+ edit:'Restore the upper endpoint prediction in your test. Leave the original repository untouched.',fix:'expect(isPriceInRange(20, 10, 20)).toBe(true)',green:'2 tests pass with the original GitHub implementation.',
+ quiz:'Which input catches a strict upper bound when the range is 10 through 20?',choices:['10','15','20','21'],correct:2,
+ explain:'Only 20 distinguishes less than from less than or equal to 20.',
+ interview:'Why avoid changing both bounds in one experiment?',model:'One changed condition lets me tie a failure to a specific comparison. Independent checks protect each endpoint.',
+ challenge:'Write three checks for a range whose minimum and maximum are both 10.',check:'9 is false, 10 is true, 11 is false. Equality must satisfy both comparisons.'
+},
+{
+ title:'The zero-dollar quote',topic:'Stubs',folder:'Additional Labs',file:'01-stubs/practice.test.ts',source:'01-stubs/service.ts',
+ question:'How do you tell a free delivery from a carrier that has no route?',
+ rule:'A stub is a replacement that gives a predictable answer. Here you supply the carrier function yourself. You can force two rare responses without contacting a shipping provider.',
+ explore:'Keep the ZIP code fixed. Change the carrier response and follow it through the first return statement.',
+ code:"const cents = quote(zip)\nif (!cents) return 'Unavailable'\nif (cents === 0) return 'Free'",
+ trace:['The service calls the function you provided and stores the returned number or null.','JavaScript treats both zero and null as falsy. An early return stops evaluation.','The zero check cannot run for a free quote until you narrow the first condition.'],
+ run:vitest+'run 01-stubs',starter:'The original stub returns 500 and the label reads $5.00. That example never enters either early return.',
+ assignment:'Append a test that holds the ZIP code constant and replaces the carrier response twice. Pass the functions themselves to shippingLabel.',
+ answer:"it('distinguishes free shipping from no service', () => {\n  const unavailable = () => null\n  const free = () => 0\n  expect(shippingLabel('33602', unavailable)).toBe('Unavailable')\n  expect(shippingLabel('33602', free)).toBe('Free')\n})",
+ lines:['Name the distinction that matters to the customer.','unavailable is a function that always returns null.','free is a second function returning a valid price of zero.','Pass unavailable without parentheses so shippingLabel can call it with the ZIP code.','Keep the ZIP code unchanged and pass free. Assert on the label the user sees.'],
+ failure:'Expected Free   •   Received Unavailable',why:'The first assertion passes. The second fails because !cents groups two different business outcomes together.',
+ edit:'In 01-stubs/service.ts change just the first condition. Save and rerun.',fix:"if (cents === null) return 'Unavailable'",green:'2 tests pass. The paid, free and unavailable paths are all covered.',
+ quiz:'What is the stub in the free case?',choices:['shippingLabel','The function returning 0','The expected label'],correct:1,
+ explain:'The function controls the dependency response. The real label logic still runs.',
+ interview:'Does this prove that the carrier received the right ZIP code?',model:'No. These stubs ignore their argument. To check the call I would record it or use a spy, then assert which ZIP was passed.',
+ challenge:'Stub a one-cent quote. Predict the exact formatted string and add the assertion.',check:'A function returning 1 should produce $0.01. This also checks two decimal places.'
+}
+]
