@@ -1,0 +1,7 @@
+node_modules/
+*.log
+*.local
+.env*
+.DS_Store
+
+qa-*.png
