@@ -8,12 +8,12 @@ import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 
 const syntax = syntaxHighlighting(HighlightStyle.define([
-  { tag: tags.keyword, color: '#88371b', fontWeight:'bold' },
-  { tag: tags.string, color: '#006457' },
-  { tag: tags.number, color: '#89411b' },
-  { tag: tags.comment, color: '#68675b', fontStyle:'italic' },
-  { tag: [tags.variableName, tags.propertyName], color: '#203440' },
-  { tag: tags.function(tags.variableName), color: '#174c87' }
+  { tag: tags.keyword, color: '#ff9368', fontWeight:'bold' },
+  { tag: tags.string, color: '#8de5c1' },
+  { tag: tags.number, color: '#ffcd82' },
+  { tag: tags.comment, color: '#9eb2b8', fontStyle:'italic' },
+  { tag: [tags.variableName, tags.propertyName], color: '#e7eff1' },
+  { tag: tags.function(tags.variableName), color: '#75d9ff' }
 ]))
 
 const $ = id=>document.getElementById(id)
@@ -35,7 +35,7 @@ const active=()=>descriptions[lab]
 const view=new EditorView({parent:$('editor')})
 function editorState(doc,name){
   return EditorState.create({doc,extensions:[
-    basicSetup,javascript(),syntax,EditorView.lineWrapping,keymap.of([indentWithTab]),
+    basicSetup,EditorView.theme({}, {dark:true}),javascript(),syntax,EditorView.lineWrapping,keymap.of([indentWithTab]),
     EditorView.contentAttributes.of({'aria-label':'Edit '+name,'spellcheck':'false'}),
     EditorView.updateListener.of(update=>{
       if(!update.docChanged)return
