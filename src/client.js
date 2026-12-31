@@ -1,10 +1,10 @@
 import { basicSetup } from 'codemirror'
 import { EditorState } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
+import { Decoration, EditorView, keymap, ViewPlugin } from '@codemirror/view'
 import { javascript } from '@codemirror/lang-javascript'
 import { indentWithTab } from '@codemirror/commands'
 import { visual } from './visual.js'
-import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
+import { syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 
 const syntax = syntaxHighlighting(HighlightStyle.define([
@@ -15,6 +15,27 @@ const syntax = syntaxHighlighting(HighlightStyle.define([
   { tag: [tags.variableName, tags.propertyName], color: '#e7eff1' },
   { tag: tags.function(tags.variableName), color: '#75d9ff' }
 ]))
+
+// Only parser tokens count, so punctuation in strings and comments is ignored.
+const levels = ['#ffda75','#ce9cff','#62dcea'].map(color =>
+  Decoration.mark({attributes:{style:'color:'+color}}))
+function brackets(state){
+  const marks=[], stack=[]
+  syntaxTree(state).iterate({enter({name,from,to}){
+    if(name==='(' || name==='[' || name==='{' || name==='${'){
+      stack.push(name==='('?')':name==='['?']':'}')
+    }else if(!stack.length || name!==stack.at(-1)) return
+    marks.push(levels[(stack.length-1)%levels.length].range(from,to))
+    if(name===stack.at(-1)) stack.pop()
+  }})
+  return Decoration.set(marks)
+}
+const bracketColors = ViewPlugin.fromClass(class {
+  constructor(view){ this.marks=brackets(view.state) }
+  update({state,startState,docChanged}){
+    if(docChanged || syntaxTree(state)!==syntaxTree(startState)) this.marks=brackets(state)
+  }
+},{decorations:plugin=>plugin.marks})
 
 const $ = id=>document.getElementById(id)
 import {request} from './browser.js'
@@ -35,7 +56,7 @@ const active=()=>descriptions[lab]
 const view=new EditorView({parent:$('editor')})
 function editorState(doc,name){
   return EditorState.create({doc,extensions:[
-    basicSetup,EditorView.theme({}, {dark:true}),javascript(),syntax,EditorView.lineWrapping,keymap.of([indentWithTab]),
+    basicSetup,EditorView.theme({}, {dark:true}),javascript(),syntax,bracketColors,EditorView.lineWrapping,keymap.of([indentWithTab]),
     EditorView.contentAttributes.of({'aria-label':'Edit '+name,'spellcheck':'false'}),
     EditorView.updateListener.of(update=>{
       if(!update.docChanged)return
