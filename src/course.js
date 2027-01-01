@@ -1,4 +1,5 @@
 import {lessons} from './lessons.js'
+import {addProgressExport} from './progress.js'
 import {simulator} from './simulator.js'
 import {javascriptLanguage} from '@codemirror/lang-javascript'
 import {highlightTree,tagHighlighter,tags} from '@lezer/highlight'
@@ -54,11 +55,14 @@ export function startCourse({modal,open}){
  let i=0,step=0
  const complete=j=>phases.every((_,s)=>read(j+'-'+s)==='1')
  function restoreHeader(){
-  $('help').onclick=()=>modal('Using the course',[
+  $('help').onclick=()=>{
+   modal('Using the course',[
    'Learn with the diagram, then open Practice beside VS Code. Run the commands in your local SDET Labs kit. Review includes a question and a new challenge.',
    'The diagram simulates the lesson. It cannot see your terminal. Tick each stage yourself. Progress, notes and explanations stay in this browser. Avoid private data.',
    'Code runs the current lesson in an isolated browser. Type help in its terminal for commands. The browser supports synchronous JavaScript and a subset of Node and Vitest assertions. Use VS Code for installed packages, TypeScript and full shell access.'
-  ])
+   ])
+   addProgressExport($('detail'),STARTERS.map(item=>item.id))
+  }
   $('notes').onclick=()=>{
    modal('Lesson '+num(i)+' notes',['Saved automatically on this device while storage is available.'])
    const area=document.createElement('textarea')
