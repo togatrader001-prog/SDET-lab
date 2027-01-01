@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Order lab | SDET Labs</title>
+<link rel="stylesheet" href="./desk.css?v=560bbfd1135e">
+<script defer src="./desk.js?v=a87aed598551"></script>
+<header><a href="./index.html">← Lessons</a><b>SDET / ORDER LAB</b><span id="save" role="status"></span></header>
+<nav><button id="focus">Expand editor</button><button id="swap">Swap panels</button><label>Editor width <input type="range" id="width" min="42" max="74" value="62"></label><button id="guide">API guide</button><button id="notes">Field notes</button></nav>
+<dialog id="drawer"><form method="dialog"><button>Close ×</button></form>
+<div id="api"><h2>Field Supply API</h2>
+<p>Each test starts with a new <code>openShop()</code>. Import it from <code>./shop.js</code>. All amounts are cents.</p>
+<pre>const shop = openShop()
+shop.buy('A', 2)
+const state = shop.snapshot()
+expect(state.balance).toBe(5000)</pre>
+<p><b>buy(id, quantity)</b> returns paid, duplicate, invalid or sold out. A repeated order ID must have no effect. Buying the exact remaining quantity is allowed.</p>
+<p><b>refund(id)</b> returns refunded once, then ignored. Restore stock and the whole payment, including shipping.</p>
+<p><b>snapshot()</b> returns stock, balance and orders. Each order has id, quantity, charge and refunded. A preview replays your actions from four books on each run.</p>
+<p>Use synchronous test or it, expect with toBe or toEqual, and console.log. The terminal accepts run, run with a name fragment, clear and help. Ctrl+Enter runs all tests.</p></div>
+<div id="journal"><h2>Field notes</h2><textarea id="memo" aria-label="Field notes" placeholder="What failed? What did the test miss?"></textarea></div>
+</dialog>
+<main>
+<section class="month">
+<div class="line"><small>First month / Quality engineering</small><span id="progress"></span></div>
+<div id="weeks"></div>
+<div class="brief"><div>
+<small id="role"></small><h1 id="ticket"></h1><p id="report"></p>
+<button id="replay">Replay ticket</button> <button id="previous" hidden>Return to my order</button>
+</div><div><b>Your assignment</b><p id="assignment"></p>
+<details><summary>Hint</summary><p id="hint"></p></details>
+<details id="example"><summary>Worked regression test</summary><pre id="exampleCode"></pre></details>
+</div></div>
+<details id="handoff"><summary>Handoff and release evidence</summary>
+<label id="risk" for="answer"></label><textarea id="answer" placeholder="Record expected and actual behavior, the change, and remaining risk."></textarea>
+<p id="gate" role="status"></p><button id="verify">Check ticket</button> <button id="finish" disabled>Submit locally</button>
+<button id="summary">Review month</button>
+</details>
+</section>
+<section class="store">
+<div class="line"><h2>Field Supply</h2><small>Store preview</small></div>
+<p>Field book · $25 each<br>$5 shipping, free from $50. Four in stock.</p>
+<div class="inputs"><label>Order <select id="order"><option>A</option><option>B</option><option>C</option><option>D</option></select></label>
+<label>Books <input type="number" id="qty" min="1" max="5" required value="2"></label></div>
+<div class="line"><button id="buy" class="hot">Buy</button><button id="refund">Refund</button><button id="undo">Undo</button></div>
+<p id="totals"></p><div id="history"></div>
+</section>
+<section class="bench">
+<small>Project files</small><div id="files"></div><div id="editor"></div>
+<div class="line"><button id="run" class="hot">▶ Run tests</button><span id="status" role="status"></span></div>
+<form id="terminal"><label>› <input id="command" placeholder="run, run name, help" aria-label="Browser test command"></label><button>Enter</button></form>
+<pre id="log" tabindex="0"></pre>
+<details open><summary>Test explorer</summary><div id="tests"></div></details>
+<div class="audit">
+<h2>Test effectiveness</h2>
+<p>Run your whole suite against a correct store, then change one rule at a time. A surviving change reveals a gap. The store column checks your code separately.</p>
+<button id="audit">Challenge my tests</button>
+<div id="score" role="status"></div><div id="results"></div>
+</div>
+</section>
+</main></html>

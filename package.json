@@ -15,7 +15,7 @@
     "quickjs-emscripten-core": "0.32.0"
   },
   "scripts": {
-    "test": "node --test tests/progress.test.mjs exercises/01-checkout/practice.test.mjs exercises/02-worker/practice.test.mjs",
+    "test": "node --test tests/progress.test.mjs tests/desk.test.mjs exercises/01-checkout/practice.test.mjs exercises/02-worker/practice.test.mjs",
     "build": "node build.mjs"
   }
 }

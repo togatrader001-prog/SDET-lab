@@ -1,0 +1,75 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#fff8ea;--dim:#b9bfbe;--panel:#292927;--line:#484946;--accent:#ff7043;--mint:#82ead2;--mono:Consolas,monospace}
+body{background:#191a1a;color:var(--ink);margin:0;font:15px/1.45 Arial,sans-serif}
+header,.line,.inputs,#files{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header{padding:14px 2vw;border-bottom:1px solid var(--line);gap:20px}
+header b,small{letter-spacing:1.5px;font:700 12px var(--mono);text-transform:uppercase}
+header b{color:var(--accent)}
+#save{margin-left:auto;font:12px var(--mono)}
+a{color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(260px,1fr) minmax(410px,2fr);gap:16px;padding:16px 2vw;align-items:start}
+section{min-width:0;background:var(--panel);padding:16px;border-top:3px solid var(--ink)}
+h1,h2,h3,p{margin:0 0 12px}
+h2{letter-spacing:-1px;font-size:24px}
+.line h2{margin-right:auto}
+small,p,label{color:var(--dim)}
+button,input,select,textarea{font:inherit;background:#181b1c;color:inherit;border:1px solid #565956;padding:8px 10px;max-width:100%}
+button{cursor:pointer;font-size:14px;font-weight:bold}
+button:hover,button[aria-pressed=true]{border-color:var(--accent);color:#ffad8c}
+button.hot{background:var(--accent);color:#151515;border-color:transparent}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.inputs{margin:12px 0}
+#qty{width:65px}
+article,pre,#totals,#status{font:14px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+article{border-top:1px solid var(--line);padding:11px 0}
+.bad{color:#ffab86}
+.good,#totals{color:var(--mint)}
+#totals{padding:12px 0;margin:0}
+.bench{background:#22272a;border-color:var(--accent)}
+#editor{margin:10px 0}
+.cm-editor{height:365px;background:#121619;font:14px/1.55 var(--mono)}
+.cm-scroller{overflow:auto}
+pre{background:#101416;padding:12px;max-height:240px;overflow:auto;margin:10px 0}
+#log{min-height:95px}
+@media(max-width:830px){main{grid-template-columns:1fr}section{padding:12px}header{gap:8px}#files button{font-size:12px;padding:8px 5px}}
+nav,#terminal,#tests{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+nav{padding:12px 2vw 0}
+#terminal{margin-top:10px}
+#terminal label{flex:1;min-width:140px;display:flex;align-items:center;gap:8px;color:var(--accent)}
+#command{width:100%;font:14px var(--mono);color:var(--ink)}
+#files,#tests{margin-top:8px}
+summary{cursor:pointer;color:var(--mint);padding:6px 0;font:14px Arial}
+dialog{width:min(540px,94%);border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+dialog::backdrop{background:#111b}
+dialog form{float:right}
+textarea{width:100%;min-height:155px}
+.reverse .bench{order:-1}
+.expanded main{grid-template-columns:1fr}
+.expanded .store{display:none}
+.expanded .cm-editor{height:55vh}
+@media(min-width:831px){
+ body:not(.expanded) main{grid-template-columns:minmax(0,1fr) var(--editor,62%)}
+ body.reverse:not(.expanded) main{grid-template-columns:var(--editor,62%) minmax(0,1fr)}
+ #history{max-height:410px;overflow:auto}
+}
+@media(max-width:830px){nav label{display:none}}
+.audit{margin-top:20px;padding-top:14px;border-top:2px solid var(--line)}
+#score{margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px}
+#results button{margin-bottom:8px;text-align:left}
+#results article{min-width:0}
+.month{grid-column:1/-1;order:-2;background:#f1f0e9;color:#191913;border-top-color:var(--accent)}
+.month small,.month label,.month p{color:#484842}
+.month button{background:transparent;border-color:#77776d}
+.month button:hover,.month button[aria-pressed=true]{background:#191913;color:#fff}
+.month button:disabled{opacity:.45;cursor:default}
+.month summary{color:#973215;font-weight:bold}
+.month pre,.month textarea{color:var(--ink)}
+.month h1{font-size:clamp(25px,3vw,40px);letter-spacing:-.05em;line-height:1.06;margin:5px 0}
+.month .line{justify-content:space-between}
+#weeks{display:flex;gap:5px;margin:10px 0 15px;flex-wrap:wrap}
+#weeks button{flex:1;white-space:nowrap}
+.brief{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+#handoff{margin-top:10px;border-top:1px solid #c2c1b8}
+#answer{min-height:72px;margin:5px 0}
+@media(max-width:830px){.brief{grid-template-columns:1fr;gap:12px}#weeks button{padding:7px 3px;font-size:12px}}

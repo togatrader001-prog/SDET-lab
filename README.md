@@ -23,4 +23,8 @@ The original practice files in exercises/ also run with Node 24. From either exe
 
 ## Build
 
+Open **Order lab** from the lesson header or serve `docs/desk.html` alongside the other built files. Field Supply starts with four seeded bugs. Run the starter, inspect the two-book receipt, add a test in orders.test.js, then edit pricing.js and rerun. **Check ticket** runs the full suite and grades each week cumulatively. **Challenge my tests** compares against a correct reference and four single-fault variants. Detection requires a failing assertion on a variant after a green control. Sample matches and mutation counts do not establish full coverage.
+
+The lab uses the existing synchronous QuickJS worker. The shop is an in-memory exercise replayed from the action list. There are no real payments or network services. Files, actions, notes and submissions autosave under a separate local key, `sdet-order-desk-v1`. The original course export does not include this workspace. Use fictitious inputs. Run `npm test` for the local regression checks.
+
 Use Node 24 and run `npm ci`, then `npm run build`. Serve docs/ through a local static web server. GitHub Pages serves the committed docs/ directory on main. Bundled dependency notices are in docs/licenses.txt.

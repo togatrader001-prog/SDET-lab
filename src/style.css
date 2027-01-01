@@ -13,6 +13,8 @@ header{height:70px;border-bottom:2px solid var(--rule);padding:0 3.1vw;font-size
 .logo span{font-weight:400}
 header strong{display:grid;place-items:center;height:100%;border-bottom:5px solid var(--red);padding-top:5px}
 .tools{gap:28px}
+.tools a{color:#ff996e;font-weight:bold}
+@media(max-width:540px){body>header{flex-wrap:wrap;height:auto;min-height:60px;gap:4px;padding-block:6px}}
 .layout{display:grid;grid-template-columns:clamp(245px,20vw,312px) minmax(0,1fr);min-height:calc(100vh - 70px)}
 .logo svg{fill:var(--red)}
 aside{--ink:#171713;color:var(--ink);background:var(--red);display:flex;flex-direction:column;padding:26px 9%}

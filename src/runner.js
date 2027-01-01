@@ -1,5 +1,6 @@
 import variant from '@jitl/quickjs-singlefile-browser-release-sync'
 import {newQuickJSWASMModuleFromVariant} from 'quickjs-emscripten-core'
+import {replay,reference,checkSuite} from './desk/store.js'
 
 // These small teaching adapters run entirely inside the guest JavaScript runtime.
 const modules={
@@ -19,15 +20,19 @@ const modules={
  }`,
  'node:test':`
  export function test(name,fn){
+   report.names.push(String(name))
    if(typeof fn!=='function')throw TypeError('Supply a test name and a function.')
    if(report.filter&&!String(name).includes(report.filter)){report.skipped++;return}
+   const before=report.assertions
    try {
      const value=fn()
      if(value?.then)throw Error('This browser exercise supports synchronous tests only.')
      report.passed++
+     if(before===report.assertions)report.weak.push(String(name))
      report.lines.push('✓ '+name)
    } catch (error) {
      report.failed++
+     if(error?.name==='AssertionError')report.caught.push(String(name))
      report.lines.push('✗ '+name+'\\n  '+String(error)+'\\n'+(error?.stack||'').split('\\n').filter(s=>s.includes('.mjs')||s.includes('.js:')).slice(0,3).join('\\n'))
    }
  }
@@ -46,8 +51,8 @@ const modules={
   e.name='AssertionError'
   throw e
  }
- export function equal(a,b,message){if(arguments.length<2)throw TypeError('Expected two arguments');if(!Object.is(a,b))fail(a,b,message)}
- export function deepEqual(a,b,message){if(arguments.length<2)throw TypeError('Expected two arguments');if(!same(a,b))fail(a,b,message)}
+ export function equal(a,b,message){report.assertions++;if(arguments.length<2)throw TypeError('Expected two arguments');if(!Object.is(a,b))fail(a,b,message)}
+ export function deepEqual(a,b,message){report.assertions++;if(arguments.length<2)throw TypeError('Expected two arguments');if(!same(a,b))fail(a,b,message)}
  export {equal as strictEqual, deepEqual as deepStrictEqual}
  export default {equal,deepEqual,strictEqual:equal,deepStrictEqual:deepEqual}`,
  'node:events':`
@@ -80,7 +85,7 @@ samples.push(samples[0],
   report.values=[9,10,15,20,21].map(p=>isPriceInRange(p,10,20))`,
  `import {shippingLabel} from './service.js'
   report.values=[500,0,null].map(n=>shippingLabel('33602',()=>n))`)
-function run(engine,i,files,sample,filter=''){
+function run(engine,i,files,sample,filter='',project=null){
  const runtime=engine.newRuntime()
  runtime.setMemoryLimit(16*1024*1024)
  runtime.setMaxStackSize(512*1024)
@@ -88,6 +93,8 @@ function run(engine,i,files,sample,filter=''){
  runtime.setInterruptHandler(()=>Date.now()>deadline)
  const source=['checkout.mjs','worker.mjs','checkout.mjs','core.js','service.js'][i]
  runtime.setModuleLoader(name=>{
+  const path=name.replace(/^\.\//,'')
+  if(project && Object.hasOwn(project,path))return project[path]
   if(name===source||name==='./'+source)return files[1]
   if(Object.hasOwn(modules,name))return modules[name]
   throw Error('Unsupported module: '+name)
@@ -103,16 +110,31 @@ function run(engine,i,files,sample,filter=''){
   try{return type==='global'?vm.dump(r.value):undefined}finally{r.value.dispose()}
  }
  try {
-  evaluate(`globalThis.report={lines:[],passed:0,failed:0,skipped:0,filter:${JSON.stringify(filter)}}
+  evaluate(`globalThis.report={lines:[],names:[],weak:[],caught:[],assertions:0,passed:0,failed:0,skipped:0,filter:${JSON.stringify(filter)}}
    globalThis.console={log:(...args)=>report.lines.push(args.join(' '))};void 0`,'setup','global')
-  evaluate(sample?samples[i]:files[0],sample?'visual.mjs':i<2?'practice.test.mjs':'practice.test.js','module')
+  evaluate(sample?samples[i]:files[0],sample?'visual.mjs':project?'orders.test.js':i<2?'practice.test.mjs':'practice.test.js','module')
   return JSON.parse(evaluate('JSON.stringify(report)','result','global'))
  } finally {vm.dispose();runtime.dispose()}
 }
-self.onmessage=async({data:{i,files,filter}})=>{
+function runDesk(engine,{project,actions,tests,filter,audit}){
+ const execute=(code,app,pattern='')=>run(engine,5,[code],false,pattern,app)
+ const result={}
+ try{
+  const script=replay(actions)
+  result.expected=execute(script,reference).values
+  result.actual=execute(script,project).values
+ }catch(e){result.previewError=e.message}
+ try{result.suite=execute(tests,project,filter)}
+ catch(e){result.testError=e.message}
+ if(audit)result.audit=checkSuite(execute,tests,project)
+ return result
+}
+self.onmessage=async({data})=>{
+ const {i,files,filter}=data
  let ok=false,output='',observed=null
  try{
   const engine=await newQuickJSWASMModuleFromVariant(variant)
+  if(data.project)return self.postMessage(runDesk(engine,data))
   try{
    const {passed,failed,lines,skipped}=run(engine,i,files,false,filter)
    ok=passed>0 && failed===0

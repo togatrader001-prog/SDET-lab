@@ -19,9 +19,12 @@ vitest('04-price-range','core.js',
 vitest('05-stubs','service.js',
   "export function shippingLabel(zip, quote) {\n  const cents = quote(zip)\n  if (!cents) return 'Unavailable'\n  if (cents === 0) return 'Free'\n  return '$' + (cents / 100).toFixed(2)\n}",
   "import { shippingLabel } from './service.js'\n\nit('shows a five-dollar quote', () => {\n  expect(shippingLabel('33602', () => 500)).toBe('$5.00')\n})")
-const results=await build({entryPoints:{app:'src/client.js',runner:'src/runner.js'},outdir:'docs',bundle:true,minify:true,target:'es2022',metafile:true,define:{STARTERS:JSON.stringify(labs)}})
+const results=await build({entryPoints:{app:'src/client.js',runner:'src/runner.js',desk:'src/desk/index.js'},outdir:'docs',bundle:true,minify:true,target:'es2022',metafile:true,define:{STARTERS:JSON.stringify(labs)}})
 const version=file=>createHash('sha256').update(readFileSync('docs/'+file)).digest('hex').slice(0,12)
 writeFileSync('docs/app.js',read('docs/app.js').replace('./runner.js','./runner.js?v='+version('runner.js')))
+writeFileSync('docs/desk.js',read('docs/desk.js').replace('./runner.js','./runner.js?v='+version('runner.js')))
+writeFileSync('docs/desk.css',read('src/desk/desk.css'))
+writeFileSync('docs/desk.html',read('src/desk/desk.html').replace(/\.\/(desk\.(?:css|js))"/g,(_,file)=>'./'+file+'?v='+version(file)+'"'))
 const licenses=new Map()
 for(const file of Object.keys(results.metafile.inputs)){
  if(!file.startsWith('node_modules/'))continue
