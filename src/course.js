@@ -1,4 +1,5 @@
 import {lessons} from './lessons.js'
+import {storefront,connectStore} from './storefront.js'
 import {addProgressExport} from './progress.js'
 import {simulator} from './simulator.js'
 import {javascriptLanguage} from '@codemirror/lang-javascript'
@@ -73,10 +74,11 @@ export function startCourse({modal,open}){
   }
  }
  function route(){
-  const match=location.hash.match(/^#lesson-([1-5])(?:-([1-3]|code))?$/)
+  const shop=location.hash==='#lesson-1-store'
+  const match=shop?['','1']:location.hash.match(/^#lesson-([1-5])(?:-([1-3]|code))?$/)
   const last=read('last').match(/^([0-4])-([0-2])$/)
   i=match?Number(match[1])-1:last?Number(last[1]):0
-  step=match?.[2]==='code'?3:match?Number(match[2]||1)-1:last?Number(last[2]):0
+  step=shop?4:match?.[2]==='code'?3:match?Number(match[2]||1)-1:last?Number(last[2]):0
   if(bench.parentNode!==document.body)document.body.append(bench)
   bench.hidden=true;course.hidden=false
   restoreHeader()
@@ -88,15 +90,16 @@ export function startCourse({modal,open}){
   <label class="mobileRoute">Lesson <select id="lessonSelect" aria-label="Choose lesson">${lessons.map((x,j)=>`<option value="${j+1}" ${i===j?'selected':''}>${num(j)} / ${x.title}</option>`).join('')}</select></label>
   <div class="barcode"></div><div class="cap between">SDET / JS + TS <span>VS Code</span></div></aside>
   <main><div class="cap between"><span>Lesson ${num(i)} / 05 · ${i<2?'Node': 'Vitest'}</span><span id="persist">This device</span></div>
-  <h1>${l.title}</h1><p class="lead">${l.question}</p>
-  <div class="phase">${[0,1,3,2].map(s=>`<a href="#lesson-${i+1}-${s===3?'code':s+1}" ${step===s?'aria-current="step"':''}>${phases[s]||'Code'}<span></span></a>`).join('')}</div>
-  ${step===3?'<div id="workspace"></div>':`<div class="spread"><article>${lessonBody(l,step,i)}
+  <h1>${shop?'The $55 receipt':l.title}</h1><p class="lead">${shop?'Two $25 notebooks. Free delivery from $50. Can you reproduce the extra charge?':l.question}</p>
+  <div class="phase">${[0,1,3,2].map(s=>(i===0&&s===2?`<a class="storeLink" href="#lesson-1-store" ${shop?'aria-current="step"':''}>Storefront</a>`:'')+`<a href="#lesson-${i+1}-${s===3?'code':s+1}" ${step===s?'aria-current="step"':''}>${phases[s]||'Code'}<span></span></a>`).join('')}</div>
+  ${shop?storefront(code):step===3?'<div id="workspace"></div>':`<div class="spread"><article>${lessonBody(l,step,i)}
+  ${i===0&&step===1?'<p><a href="#lesson-1-store">Try the same rule in a working store →</a></p>':''}
   <footer><label><input type="checkbox" id="done"> ${['I can trace the rule','I ran and explained the test','I tried the challenge'][step]}</label>
   ${step<2?`<a href="#lesson-${i+1}-${step+2}">${phases[step+1]} →</a>`:i<4?`<a href="#lesson-${i+2}">Lesson ${num(i+1)} →</a>`:'<button id="summary">My progress →</button>'}</footer>
   </article>
   <details class="simulation" ${step===0||innerWidth>915?'open':''}><summary>Visual guide <small>Simulation</small></summary><div id="sim"></div></details>
   </div>`}</main>`
-  save('last',i+'-'+(step===3?1:step))
+  if(!shop)save('last',i+'-'+(step===3?1:step))
   $('lessonSelect').onchange=e=>{location.hash='lesson-'+e.target.value+(step===3?'-code':'')}
   function progress(){
    if($('done')) $('done').checked=read(i+'-'+step)==='1'
@@ -123,7 +126,7 @@ export function startCourse({modal,open}){
    scrollTo(0,0)
    return
   }
-  $('done').onchange=e=>{save(i+'-'+step,e.target.checked?'1':'0');progress()}
+  if(!shop)$('done').onchange=e=>{save(i+'-'+step,e.target.checked?'1':'0');progress()}
   if($('summary'))$('summary').onclick=()=>modal('My progress',lessons.map((x,j)=>x.title+' · '+phases.filter((_,s)=>read(j+'-'+s)==='1').length+' / 3 stages'))
   if(step===2){
    $('response').value=read('response'+i)
@@ -139,7 +142,8 @@ export function startCourse({modal,open}){
    try{await navigator.clipboard.writeText(button.nextElementSibling.textContent);button.textContent='Copied'}
    catch{button.textContent='Select text'}
   })
-  simulator($('sim'),i)
+  if(shop)connectStore()
+  else simulator($('sim'),i)
   scrollTo(0,0)
  }
  window.addEventListener('hashchange',route)

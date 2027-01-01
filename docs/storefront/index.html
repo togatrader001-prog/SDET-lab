@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Field Supply — Paper Goods &amp; Brass Tools</title>
+  <link rel="stylesheet" href="./shop.css">
+</head>
+<body>
+  <div class="promise-bar" role="region" aria-label="Shipping policy">
+    <div class="wrap promise-inner">
+      <span class="promise-pill">Free Shipping</span>
+      <p>
+        <strong>Free standard shipping on orders of $50.00 or more</strong>
+        <span aria-hidden="true">·</span>
+        <span>$5.00 flat rate below $50.00</span>
+      </p>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="4" fill="#192723"/>
+            <path d="M8 9h12M8 14h8M8 19h5" stroke="#f8f6ef" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="19" cy="18.5" r="2.5" fill="#ff6034"/>
+          </svg>
+        </span>
+        <div>
+          <a class="brand-name" href="./index.html">Field Supply</a>
+          <p class="brand-tagline">Paper goods &amp; brass desk tools</p>
+        </div>
+      </div>
+
+      <nav class="header-actions" aria-label="Store navigation">
+        <a class="practice-link" href="../index.html#lesson-1-store" target="_top">Practice guide</a>
+        <a class="bag-jump" id="header-cart-link" href="#bag-panel" aria-label="Jump to shopping bag">
+          <span>Bag</span>
+          <span class="bag-jump-count" id="header-cart-count">0</span>
+          <span class="bag-jump-total" id="header-cart-total">$0.00</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap shop-layout">
+    <section class="catalog-column" aria-labelledby="catalog-heading">
+      <div class="catalog-head">
+        <div>
+          <p class="eyebrow">Small-batch stationery</p>
+          <h1 id="catalog-heading">Everyday shelf</h1>
+        </div>
+        <p class="catalog-note">
+          Build your own basket below or load a quick basket to check shipping at the $50.00 boundary.
+        </p>
+      </div>
+
+      <div class="presets-bar" role="region" aria-label="Quick baskets">
+        <div class="presets-label">
+          <strong>Quick baskets</strong>
+          <span>Load real cart items at the $50.00 threshold:</span>
+        </div>
+        <div class="presets-buttons">
+          <button type="button" class="preset-btn" id="preset-4999" data-preset="4999" aria-pressed="false">
+            <span class="preset-price">$49.99</span>
+            <span class="preset-desc">1 notebook + 1 pouch</span>
+          </button>
+          <button type="button" class="preset-btn" id="preset-5000" data-preset="5000" aria-pressed="false">
+            <span class="preset-price">$50.00</span>
+            <span class="preset-desc">2 notebooks</span>
+          </button>
+          <button type="button" class="preset-btn" id="preset-5001" data-preset="5001" aria-pressed="false">
+            <span class="preset-price">$50.01</span>
+            <span class="preset-desc">1 notebook + 1 ruler + 4 pens</span>
+          </button>
+          <button type="button" class="preset-btn preset-btn-subtle" id="preset-clear" data-preset="clear" aria-pressed="false">
+            <span class="preset-price">Empty</span>
+            <span class="preset-desc">Clear bag</span>
+          </button>
+        </div>
+      </div>
+
+      <noscript>
+        <p class="noscript-banner">Enable JavaScript to add items to your bag and calculate shipping.</p>
+      </noscript>
+
+      <div class="catalog-grid" id="catalog-grid" aria-live="off"></div>
+    </section>
+
+    <aside class="bag-column" id="bag-panel" tabindex="-1" aria-labelledby="bag-heading">
+      <div class="bag-card">
+        <div class="bag-header">
+          <div class="bag-title-group">
+            <h2 id="bag-heading">Your bag</h2>
+            <span class="item-count-pill" id="bag-item-count">0 items</span>
+          </div>
+          <button type="button" class="text-btn" id="clear-bag-btn">Clear</button>
+        </div>
+
+        <div class="shipping-meter" id="shipping-meter" data-state="empty">
+          <div class="shipping-meter-top">
+            <span class="shipping-meter-label">Free shipping at $50.00</span>
+            <span class="shipping-meter-amount" id="shipping-meter-amount">$0.00 / $50.00</span>
+          </div>
+          <div
+            class="progress-track"
+            id="shipping-progress"
+            role="progressbar"
+            aria-label="Progress toward $50.00 free shipping threshold"
+            aria-valuemin="0"
+            aria-valuemax="5000"
+            aria-valuenow="0"
+          >
+            <div class="progress-fill" id="shipping-progress-fill"></div>
+          </div>
+          <p class="shipping-status" id="shipping-status"></p>
+        </div>
+
+        <ul class="cart-items" id="cart-items" aria-label="Items in bag"></ul>
+
+        <div class="cart-empty" id="cart-empty" hidden>
+          <p><strong>Your bag is empty.</strong></p>
+          <p>Add goods from the shelf or pick a quick basket above to see subtotal, shipping, and total.</p>
+        </div>
+
+        <div class="pricing-error" id="pricing-error" role="alert" hidden></div>
+
+        <dl class="totals-box" id="totals-box">
+          <div class="total-row">
+            <dt>Subtotal</dt>
+            <dd id="subtotal-value">$0.00</dd>
+          </div>
+          <div class="total-row">
+            <dt>
+              Shipping
+              <span class="free-tag" id="shipping-badge" hidden>Free</span>
+            </dt>
+            <dd id="shipping-value">$0.00</dd>
+          </div>
+          <div class="total-row total-row-grand">
+            <dt>Total</dt>
+            <dd id="total-value">$0.00</dd>
+          </div>
+        </dl>
+
+        <div class="bag-actions">
+          <button type="button" class="primary-btn" id="place-order-btn">Place order</button>
+          <p class="checkout-note">Local storefront demo — no payment or personal data is collected.</p>
+        </div>
+
+        <div class="live-feedback" id="live-feedback" role="status" aria-live="polite"></div>
+
+        <section class="order-receipt" id="order-receipt" aria-labelledby="receipt-heading" hidden>
+          <div class="receipt-head">
+            <div>
+              <p class="receipt-kicker">Order confirmed</p>
+              <h3 id="receipt-heading">Receipt <span id="receipt-id">#FS-1001</span></h3>
+            </div>
+            <button type="button" class="text-btn" id="dismiss-receipt-btn">Dismiss</button>
+          </div>
+          <ul class="receipt-lines" id="receipt-lines"></ul>
+          <dl class="receipt-totals">
+            <div><dt>Subtotal</dt><dd id="receipt-subtotal">$0.00</dd></div>
+            <div><dt>Shipping</dt><dd id="receipt-shipping">$0.00</dd></div>
+            <div class="receipt-grand"><dt>Total paid</dt><dd id="receipt-total">$0.00</dd></div>
+          </dl>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <p>Field Supply · Standard shipping $5.00, free at $50.00 and above.</p>
+      <a href="../index.html#lesson-1-store" target="_top">Open shipping practice guide →</a>
+    </div>
+  </footer>
+
+  <script type="module" src="./ui.mjs"></script>
+</body>
+</html>

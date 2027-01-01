@@ -16,6 +16,17 @@
 .phase a{padding:13px 0 10px;text-decoration:none;font-weight:bold;border-bottom:4px solid transparent}
 .phase a[aria-current]{border-color:var(--red)}
 .phase span{color:#89edcb}
+.phase{flex-wrap:wrap}
+.phase .storeLink,#reloadShop{color:#ffac85}
+.storeLesson .between{flex-wrap:wrap;gap:8px}
+.storeLesson #shopStatus{margin:6px 0;font:14px/1.5 var(--mono)}
+#basketEvidence,.storeSteps{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#basketEvidence div{padding:12px;background:var(--code);border-top:2px solid currentColor;font:14px/1.45 var(--mono)}
+#shopFrame{width:100%;height:clamp(550px,78vh,940px);border:0;background:#f8f6ef}
+.storeSteps{margin-top:24px;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px}
+.storeLesson .snippet{background:#f1f0e9;color:#171713}
+.storeLesson .copyCmd{color:#904020}
+@media(max-width:760px){#basketEvidence,.storeSteps{grid-template-columns:1fr;gap:6px}#basketEvidence div{padding:6px 10px}}
 .spread{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(330px,1fr);gap:clamp(24px,3vw,60px);align-items:start}
 #course article{font-size:16px;line-height:1.55;overflow-wrap:anywhere}
 #course article h2{letter-spacing:-.045em;font-size:29px;line-height:1.15}
