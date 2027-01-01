@@ -73,7 +73,7 @@ function render(){
  $('result').textContent=r.busy?'Running…':stale?'Edited · rerun':run?(run.ok?'Passed':'Failed'):'Ready'
  $('result').dataset.pass=run&&!stale?String(run.ok):''
  $('out').textContent=r.message??run?.output??'Run tests or enter help for commands.'
- visual(lab,stale?null:run)
+ visual(lab,stale||r.busy?null:run)
 }
 async function action(run,filter=''){
  const i=lab,r=current()
@@ -89,7 +89,7 @@ async function action(run,filter=''){
   if(run){
    r.last={...result,inputs:contents.slice(0,2)}
    const wrong=result.observed?.findIndex((v,j)=>v!==expected[i][j])
-   if(wrong>=0)visual.choice[i]=i===1&&wrong>=2?2:wrong
+   if(wrong>=0)visual.choice[i]=wrong
   }
  }catch(error){r.message=error.message}
  finally{
@@ -176,6 +176,14 @@ $('source').onclick=()=>{current().editors[tab]=view.state;file(1)}
 $('scratch').oninput=e=>{current().contents[2]=e.target.value;render()}
 $('save').onclick=()=>action(!!watching,watching?.filter)
 $('run').onclick=()=>execute('run')
+$('inspectRule').onclick=()=>{
+ document.querySelector('.visual').open=true
+ const row=$('points')
+ const selected=row.querySelector('[data-match="false"]')||row.querySelector('[aria-pressed="true"]')
+ selected.focus({preventScroll:true})
+ selected.click()
+ selected.scrollIntoView({block:'center'})
+}
 $('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(current().contents[tab]);$('copy').textContent='Copied ✓';setTimeout(()=>$('copy').textContent='Copy code',1800)}
  catch{modal('Select and copy',[current().contents[tab]])}

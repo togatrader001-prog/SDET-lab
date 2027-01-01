@@ -24,6 +24,7 @@
       <div class="runbar between"><button id="run">▶ &nbsp; Run tests</button><span>Ctrl + Enter</span><button id="copy">Copy code</button></div>
       <div class="bottom">
         <div class="between"><span class="cap">Terminal · Browser</span><span id="result" role="status">Ready</span></div>
+        <button id="inspectRule" hidden></button>
         <form id="terminal"><span>›</span><input id="command" aria-label="Test command" autocomplete="off" spellcheck="false" autocapitalize="off"><button>Enter ↵</button></form>
         <pre id="out" tabindex="0" aria-label="Test output"></pre>
       </div>
@@ -31,7 +32,12 @@
     <section class="right">
       <details class="visual" open><summary>Visual guide <span id="mode"></span></summary><div class="graph">
         <div class="between cap"><span id="axis">Expected shipping fee</span><span id="unit">USD</span></div>
-        <div id="chart"></div><div id="reading" aria-live="polite"></div><div id="points" aria-label="Inspect a sample"></div>
+        <div id="chart"></div><div id="reading" aria-live="polite"></div>
+        <div id="comparison" hidden>
+          <p id="diagnosis"></p>
+          <div class="caseRow caseHead"><span id="caseLabel"></span><span>Expected</span><span>Actual</span><span></span></div>
+        </div>
+        <div id="points" role="group" aria-label="Inspect a sample"></div>
       </div>
       </details>
       <div id="reader"></div>

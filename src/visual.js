@@ -5,9 +5,53 @@ const dot=(x,y,color,r=5)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+colo
 const svg=body=>'<svg viewBox="0 0 432 174" aria-hidden="true" font-family="Consolas,monospace">'+body+'</svg>'
 const cash=n=>'$'+(n/100).toFixed(2)
 export const expected=[[500,0,0],[1,1,1,1],[500,0,0],[false,true,true,true,false],['$5.00','Free','Unavailable']]
+const prompts=[
+ 'What total should a cart at the exact cutoff return?',
+ 'Which route ships twice when the same payment arrives again?',
+ 'Would a test above the cutoff catch a mistake at equality?',
+ 'Which endpoint or outside price breaks the range rule?',
+ 'How should a free quote differ from a missing quote?'
+]
+function comparison(lab,run,options,paint){
+ const values=run?.observed
+ const wanted=expected[lab]
+ const format=v=>lab===0||lab===2?cash(v):String(v)
+ const inspect=$('inspectRule')
+ inspect.hidden=$('comparison').hidden=!values
+ $('points').classList.toggle('cases',!!values)
+ if(values){
+  const misses=values.filter((v,i)=>v!==wanted[i]).length
+  inspect.dataset.match=String(!misses)
+  inspect.textContent=misses
+   ? 'Inspect '+misses+' rule mismatch'+(misses===1?'':'es')+' →'
+   : 'Compare all '+values.length+' matching samples →'
+  $('caseLabel').textContent=['Cart','Shipments','Cart','Price','Quote'][lab]
+  $('diagnosis').textContent=misses
+   ? (run.ok?'Your tests passed, but the guide found a mismatch. ':'')+prompts[lab]
+   : 'These samples match the rule. What other input would you test?'
+  $('mode').textContent=(values.length-misses)+' / '+values.length+' samples match'
+ }
+ $('points').replaceChildren(...options.map((x,j)=>{
+  const b=document.createElement('button')
+  if(values){
+   const match=values[j]===wanted[j]
+   b.className='caseRow'
+   b.dataset.match=String(match)
+   const target=format(wanted[j]),actual=format(values[j])
+   b.setAttribute('aria-label',x+', expected '+target+', actual '+actual+', '+(match?'match':'mismatch'))
+   for(const text of [x,target,actual,match?'✓':'≠']){
+    const cell=document.createElement('span')
+    cell.textContent=text
+    b.append(cell)
+   }
+  }else b.textContent=x
+  b.onclick=()=>{visual.choice[lab]=j;paint()}
+  return b
+ }))
+}
 export function visual(lab,run){
  const sample=run?.observed
- const options=[['$49.99','$50.00','$50.01'],['One event','Retry','Subscription'],['$49.99','$50.00','$50.01'],['9','10','15','20','21'],['500 cents','0 cents','null']][lab]
+ const options=[['$49.99','$50.00','$50.01'],['Direct','Direct retry','Via paid','Paid retry'],['$49.99','$50.00','$50.01'],['9','10','15','20','21'],['500 cents','0 cents','null']][lab]
  $('axis').textContent=['Shipping fee','Payment → fulfillment','Shipping fee','Price in range','Carrier quote'][lab]
  $('unit').textContent=['USD','E1 / A','USD','10 – 20','33602'][lab]
  $('mode').textContent=run?(sample?'Rule + last run':'Sample unavailable'):'Expected behavior'
@@ -23,12 +67,7 @@ export function visual(lab,run){
   }).join(''))
   $('reading').textContent='Expected '+wanted[p]+(sample?' · Got '+sample[p]+(sample[p]===wanted[p]?' ✓':' ≠ expected'):'')
  }
- $('points').replaceChildren(...options.map((x,j)=>{
-  const b=document.createElement('button')
-  b.textContent=x
-  b.onclick=()=>{visual.choice[lab]=j;paint()}
-  return b
- }))
+ comparison(lab,run,options,paint)
  paint()
 }
 visual.choice=[1,1,1,3,1]
@@ -59,7 +98,7 @@ function checkout(sample,point) {
   $('reading').innerHTML=copy
 }
 function worker(sample,point) {
-  const events=point===0?1:2
+  const events=point%2+1
   let drawing=''
   const box=(x,y,w,h,caption,color=cyan)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="#0c2d38" stroke="'+color+'"/>'+label(x+w/2,y+h/2+5,caption,color)
   drawing+=box(6,21,80,36,'E1 → A')
@@ -69,14 +108,14 @@ function worker(sample,point) {
     drawing+='<path stroke="'+orange+'" fill="none" stroke-width="2" d="M86 123H115V80H137"/>'
     drawing+=label(46,162,'RETRY',orange,12)
   }
-  drawing+=box(155,54,112,52,point===2?'paid event':'handle()')
+  drawing+=box(155,54,112,52,point>=2?'paid event':'handle()')
   drawing+='<path stroke="'+cyan+'" fill="none" stroke-width="2" d="M267 80H306M297 74L306 80 297 86"/>'
-  const actual=sample?.[[0,1,3][point]]
+  const actual=sample?.[point]
   drawing+=label(367,31,'EXPECTED',cyan,12)+box(312,41,110,33,'Ship × 1')
   if(sample){
     const color=actual===1?cyan:orange
     drawing+=label(367,103,'ACTUAL',color,12)+box(312,113,110,33,'Ship × '+actual,color)
   }
   $('chart').innerHTML=svg(drawing)
-  $('reading').textContent=(point===2?'Via subscription':'Direct call')+' · '+events+' event'+(events===1?'':'s')+' · Expect 1 shipment'+(sample?' · Got '+actual:'')
+  $('reading').textContent=(point>=2?'Via subscription':'Direct call')+' · '+events+' event'+(events===1?'':'s')+' · Expect 1 shipment'+(sample?' · Got '+actual:'')
 }

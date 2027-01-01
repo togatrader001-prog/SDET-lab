@@ -7,8 +7,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SDET lab</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="./style.css?v=c217632dd3d1">
-<script defer src="./app.js?v=d53d932baad3"></script>
+<link rel="stylesheet" href="./style.css?v=586882862925">
+<script defer src="./app.js?v=1982216d67e5"></script>
 </head><body>
 <header>
   <div class="logo"><svg width="43" height="37" viewBox="0 0 35 28" fill="#ed411a" aria-hidden="true"><path d="M0 26 13 2h7L7 26zm11 0L24 2h7L18 26zm11 0 9-16 4 7-5 9z"/></svg>SDET lab</div>
@@ -24,6 +24,7 @@
       <div class="runbar between"><button id="run">▶ &nbsp; Run tests</button><span>Ctrl + Enter</span><button id="copy">Copy code</button></div>
       <div class="bottom">
         <div class="between"><span class="cap">Terminal · Browser</span><span id="result" role="status">Ready</span></div>
+        <button id="inspectRule" hidden></button>
         <form id="terminal"><span>›</span><input id="command" aria-label="Test command" autocomplete="off" spellcheck="false" autocapitalize="off"><button>Enter ↵</button></form>
         <pre id="out" tabindex="0" aria-label="Test output"></pre>
       </div>
@@ -31,7 +32,12 @@
     <section class="right">
       <details class="visual" open><summary>Visual guide <span id="mode"></span></summary><div class="graph">
         <div class="between cap"><span id="axis">Expected shipping fee</span><span id="unit">USD</span></div>
-        <div id="chart"></div><div id="reading" aria-live="polite"></div><div id="points" aria-label="Inspect a sample"></div>
+        <div id="chart"></div><div id="reading" aria-live="polite"></div>
+        <div id="comparison" hidden>
+          <p id="diagnosis"></p>
+          <div class="caseRow caseHead"><span id="caseLabel"></span><span>Expected</span><span>Actual</span><span></span></div>
+        </div>
+        <div id="points" role="group" aria-label="Inspect a sample"></div>
       </div>
       </details>
       <div id="reader"></div>
