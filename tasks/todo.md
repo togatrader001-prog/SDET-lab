@@ -12,7 +12,7 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 
 - [x] S04 Challenge a real Node test. Independent. In docs/storefront provide a documented Node command that runs the learner test against disposable correct and defective pricing copies. Test that the starter passes both and a boundary assertion fails only on the defective copy. Leave originals unchanged.
 - [x] S05 Diagnose misleading failures. Requires S04. Classify a failing control, syntax error, zero tests and timeout separately from a caught defect. Verify each classification with small fixtures.
-- [ ] S06 Explain coverage in Lesson 01. Requires S05. Let the learner interpret their real command results, distinguish missing assertions from valid detection and choose the next case. Test feedback for a surviving defect and an invalid control. Keep terminal results explicitly self-reported.
+- [x] S06 Explain coverage in Lesson 01. Requires S05. Let the learner interpret their real command results, distinguish missing assertions from valid detection and choose the next case. Test feedback for a surviving defect and an invalid control. Keep terminal results explicitly self-reported.
 
 ## Sprint 3 · Stock and release judgment
 
@@ -35,3 +35,7 @@ Sprint 1 review — All three stories passed. The original overcharge and correc
 S04 delivered in dd147f9. Storefront, challenge and pricing checks 21/21, npm test 7/7 and committed diff check passed. The starter passed both copies and missed the defect. The boundary test failed only on the defective copy. Next is S05 diagnostic feedback.
 
 S05 delivered in 27223c5. Storefront, challenge and pricing checks 26/26, npm test 7/7 and committed diff check passed. Mixed errors cannot earn detection. Next is S06 interpreting challenge results in Lesson 01.
+
+S06 delivered in c62b1a0. Storefront, challenge and pricing checks 29/29, npm test 7/7 and committed diff check passed. Offline feedback matched all seven Node outcomes.
+
+Sprint 2 review — Learners can distinguish a weak test from a detected shipping defect or an invalid run. Next, S07 introduces state changes. Ask learners to verify remaining stock after both accepted and rejected purchases.
