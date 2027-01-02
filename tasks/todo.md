@@ -22,7 +22,7 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 
 ## Sprint 4 · Lesson 02 dispatch desk
 
-- [ ] S10 Replay duplicate payments. Independent. Send E1 twice as separate objects and E2 once through a real worker. Show two shipments for A and one for B against the expected one each. Reset to a clean queue. Link the shared editable module and Node starter.
+- [x] S10 Replay duplicate payments. Independent. Send E1 twice as separate objects and E2 once through a real worker. Show two shipments for A and one for B against the expected one each. Reset to a clean queue. Link the shared editable module and Node starter.
 - [ ] S11 Investigate a missing shipment. Requires S10. Compare direct calls and subscribed events with a selectable disconnected listener. Show which calls reached fulfillment and let the learner diagnose why a direct test stays green.
 - [ ] S12 Trace a delayed retry. Requires S10. Step through E1, E2, then a delayed E1. Let learners reorder deliveries and compare actual fulfillment calls with their predicted shipment list. Show the first divergence.
 
@@ -51,3 +51,5 @@ S07 delivered in 230413b. Storefront checks 35/35, npm test 7/7 and committed di
 S08 delivered in 385bcc1. Offline storefront checks 39/39, npm test 7/7 and committed diff check passed. The worked regression caught both last-item failures and rejected stock corruption. Next is S09 release review.
 
 S09 delivered in ece63f2. Gemini reported 45 focused and 7 repository checks passing offline. Sprint 3 review — the two tickets now support a release decision. The learner still has to transfer terminal results manually. Sprint 4 expands beyond Lesson 01 using interactive tickets, visual spies and event replay from roadmap ideas #22, #9 and #10.
+
+S10 delivered in f0d9896. Four focused offline checks passed. The retry reproduced A,A,B and the fixed worker yielded A,B. Next is S11 comparing direct calls with subscriptions.
