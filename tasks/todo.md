@@ -30,7 +30,7 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 
 - [x] S13 Investigate a free delivery shown as unavailable. In a working quote desk, choose routes returning zero, a paid quote or no route. Show the exact value and the resulting customer label from an editable module shared with a real Node starter.
 - [x] S14 Observe the carrier call. Requires S13. Swap the quote provider for a controllable stub, inspect actual call arguments and return values, and detect a wrong destination even when the displayed price matches.
-- [ ] S15 Handle a carrier outage. Requires S13. Reproduce a failed lookup, retry successfully and distinguish transport failure from an unavailable route without leaving stale price information.
+- [x] S15 Handle a carrier outage. Requires S13. Reproduce a failed lookup, retry successfully and distinguish transport failure from an unavailable route without leaving stale price information.
 
 ## Delivery log
 
@@ -67,3 +67,5 @@ S12 delivered in 9ecff8c. Six focused offline checks passed. Sprint 4 review —
 S13 delivered in 39f2117. Four offline smoke checks passed. Zero cents incorrectly showed Unavailable while the corrected fixture showed Free. Next is S14 observing carrier calls.
 
 S14 delivered in 8c4ed79. Six offline checks passed. The spy exposed ZIP 90210 instead of 33601 despite the matching price. Next is S15 outage recovery.
+
+S15 delivered in f88c399. Eight focused offline checks passed. Sprint 5 review — the Quote desk distinguishes a zero quote, no route and an outage. A failed lookup clears the stale price and the retry records a fresh result. All 15 stories complete. Runs paused by request.
