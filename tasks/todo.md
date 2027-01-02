@@ -5,7 +5,7 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 ## Sprint 1 · Receipt evidence
 
 - [x] S01 Predict three totals in Lesson 01. No prerequisite. Enter $54.99, $50 and $50.01. All predictions match the promise while the actual $55 middle receipt is flagged. Reject malformed and empty input. Test the integrated Storefront feedback.
-- [ ] S02 Compare before and after a fix. Requires S01. Keep the first measured receipts across store reload, explicitly capture a second set, and show the $55 to $50 change with the two controls unchanged. Test partial runs and ensure an untried basket never appears to pass.
+- [x] S02 Compare before and after a fix. Requires S01. Keep the first measured receipts across store reload, explicitly capture a second set, and show the $55 to $50 change with the two controls unchanged. Test partial runs and ensure an untried basket never appears to pass.
 - [ ] S03 Prepare a reproducible bug report. Requires S01. Generate selectable plain text from observed baskets with steps, expected and actual cents, impact and a learner explanation. Test that missing evidence is labeled and that no external submission occurs.
 
 ## Sprint 2 · Test effectiveness
@@ -25,3 +25,5 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 Baseline f83413e. Two earlier triggers delivered zero stories.
 
 S01 delivered in dfe38ae. Storefront checks 5/5, npm test 7/7 and committed diff check passed. Offline DOM only. Next step is S02 before and after comparison.
+
+S02 delivered in 3eb3d80. Storefront and pricing checks 10/10, npm test 7/7 and committed diff check passed. Offline only. Captures survive store reload within the lesson. Next is S03 bug reporting.
