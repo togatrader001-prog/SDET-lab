@@ -29,6 +29,7 @@ export const QUOTE_ROUTES = Object.freeze([
 ])
 
 export const WRONG_DESTINATION_ZIP = '90210'
+export const OUTAGE_ERROR_MESSAGE = 'Carrier timeout (503): quote service unreachable'
 
 export const STUB_PRESETS = Object.freeze([
   Object.freeze({ id: 'paid-500', label: '500 ($5.00)', value: 500, expectedLabel: '$5.00' }),
@@ -79,6 +80,25 @@ export const SPY_DIAGNOSIS_OPTIONS = Object.freeze([
   })
 ])
 
+export const OUTAGE_DIAGNOSIS_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: 'transport-vs-null',
+    label: 'A thrown error is a transport failure (clear stale price and allow retry), whereas null is a valid carrier answer meaning no route ("Unavailable")'
+  }),
+  Object.freeze({
+    id: 'show-unavailable',
+    label: 'A carrier outage should display "Unavailable" just like null so the customer assumes the ZIP is outside the delivery area'
+  }),
+  Object.freeze({
+    id: 'keep-stale-price',
+    label: 'Keep showing the previous "$5.00" quote during an outage so checkout never looks blank'
+  }),
+  Object.freeze({
+    id: 'retry-uses-cache',
+    label: 'Retrying after an outage returns the cached price without calling the carrier again'
+  })
+])
+
 const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 export function fixtureCarrier(zip) {
@@ -97,14 +117,29 @@ export function createQuoteSpy(provider) {
   const calls = []
   function fn(...args) {
     const zip = args[0]
-    const returned = provider(...args)
-    calls.push({
-      seq: calls.length + 1,
-      zip,
-      args: [...args],
-      returned
-    })
-    return returned
+    try {
+      const returned = provider(...args)
+      calls.push({
+        seq: calls.length + 1,
+        zip,
+        args: [...args],
+        outcome: 'returned',
+        returned,
+        error: null
+      })
+      return returned
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err)
+      calls.push({
+        seq: calls.length + 1,
+        zip,
+        args: [...args],
+        outcome: 'threw',
+        returned: undefined,
+        error
+      })
+      throw err
+    }
   }
   return {
     fn,
@@ -142,6 +177,9 @@ export function createQuoteSession(shippingLabelFn) {
   let providerMode = 'fixture'
   let stubPresetId = 'paid-500'
   let workflowMode = 'normal'
+  let outageState = 'idle'
+  let outageRouteId = null
+  let outageClearedPrice = null
   let latest = null
   let history = []
   let spyLog = []
@@ -154,7 +192,7 @@ export function createQuoteSession(shippingLabelFn) {
   }
 
   function isNormalService() {
-    return providerMode === 'fixture' && workflowMode === 'normal'
+    return providerMode === 'fixture' && workflowMode === 'normal' && outageState === 'idle'
   }
 
   function selectRoute(routeId) {
@@ -164,8 +202,17 @@ export function createQuoteSession(shippingLabelFn) {
   }
 
   function setProviderMode(mode) {
-    if (mode !== 'fixture' && mode !== 'stub') throw new RangeError('Unknown provider mode: ' + mode)
+    if (mode !== 'fixture' && mode !== 'stub' && mode !== 'outage') {
+      throw new RangeError('Unknown provider mode: ' + mode)
+    }
     providerMode = mode
+    if (mode === 'outage') {
+      workflowMode = 'normal'
+    } else if (mode === 'fixture') {
+      outageState = 'idle'
+      outageRouteId = null
+      outageClearedPrice = null
+    }
     return snapshot()
   }
 
@@ -173,18 +220,30 @@ export function createQuoteSession(shippingLabelFn) {
     if (!STUB_PRESETS_BY_ID.has(presetId)) throw new RangeError('Unknown stub preset: ' + presetId)
     stubPresetId = presetId
     providerMode = 'stub'
+    outageState = 'idle'
+    outageRouteId = null
+    outageClearedPrice = null
     return snapshot()
   }
 
   function setWorkflowMode(mode) {
     if (mode !== 'normal' && mode !== 'wrong-zip') throw new RangeError('Unknown workflow mode: ' + mode)
     workflowMode = mode
+    if (mode === 'wrong-zip' && providerMode === 'outage') {
+      providerMode = 'fixture'
+      outageState = 'idle'
+      outageRouteId = null
+      outageClearedPrice = null
+    }
     return snapshot()
   }
 
   function restoreNormalService() {
     providerMode = 'fixture'
     workflowMode = 'normal'
+    outageState = 'idle'
+    outageRouteId = null
+    outageClearedPrice = null
     latest = byRoute.get(selectedRouteId) || null
     return snapshot()
   }
@@ -194,7 +253,7 @@ export function createQuoteSession(shippingLabelFn) {
     return snapshot()
   }
 
-  function requestQuote(routeId = selectedRouteId) {
+  function requestQuote(routeId = selectedRouteId, opts = {}) {
     const route = ROUTES_BY_ID.get(routeId)
     if (!route) throw new RangeError('Unknown quote route: ' + routeId)
     selectedRouteId = route.id
@@ -202,12 +261,23 @@ export function createQuoteSession(shippingLabelFn) {
     const stubPreset = STUB_PRESETS_BY_ID.get(stubPresetId)
     const activeProviderMode = providerMode
     const activeWorkflowMode = workflowMode
-    const providerFn = activeProviderMode === 'stub'
-      ? () => stubPreset.value
-      : fixtureCarrier
-    const providerLabel = activeProviderMode === 'stub'
-      ? `Stub (${stubPreset.value === null ? 'null' : stubPreset.value})`
-      : 'Fixture carrier'
+    const isRetry = Boolean(opts.isRetry)
+
+    const priorRouteEntry = byRoute.get(route.id) || null
+    const priorShown = latest && latest.routeId === route.id && !latest.carrierOutage && !latest.error && latest.customerLabel && latest.customerLabel !== '—'
+      ? latest.customerLabel
+      : (priorRouteEntry && !priorRouteEntry.carrierOutage && !priorRouteEntry.error ? priorRouteEntry.customerLabel : null)
+
+    const providerFn = activeProviderMode === 'outage'
+      ? () => { throw new Error(OUTAGE_ERROR_MESSAGE) }
+      : activeProviderMode === 'stub'
+        ? () => stubPreset.value
+        : fixtureCarrier
+    const providerLabel = activeProviderMode === 'outage'
+      ? 'Outage carrier (throws)'
+      : activeProviderMode === 'stub'
+        ? `Stub (${stubPreset.value === null ? 'null' : stubPreset.value})`
+        : isRetry ? 'Fixture carrier (retry)' : 'Fixture carrier'
     const sentZip = activeWorkflowMode === 'wrong-zip' ? WRONG_DESTINATION_ZIP : route.zip
 
     const spy = createQuoteSpy(providerFn)
@@ -224,26 +294,52 @@ export function createQuoteSession(shippingLabelFn) {
     const called = spy.calls.length > 0
     const lastCall = called ? spy.calls[spy.calls.length - 1] : null
     const observedZip = lastCall ? lastCall.zip : null
-    const rawValue = lastCall ? lastCall.returned : undefined
+    const carrierThrew = Boolean(lastCall && lastCall.outcome === 'threw')
+    const carrierOutage = Boolean(carrierThrew && error)
+    const rawValue = lastCall && !carrierThrew ? lastCall.returned : undefined
 
-    const described = called
-      ? describeCarrierValue(rawValue)
-      : { rawText: 'not called', typeLabel: 'none', isFalsy: false, falsyText: 'n/a' }
+    const described = carrierThrew
+      ? {
+          rawText: 'THREW: ' + lastCall.error,
+          typeLabel: 'exception (Error)',
+          isFalsy: false,
+          falsyText: 'not reached (threw)'
+        }
+      : called
+        ? describeCarrierValue(rawValue)
+        : { rawText: 'not called', typeLabel: 'none', isFalsy: false, falsyText: 'n/a' }
 
     const expectedLabel = activeProviderMode === 'stub'
       ? expectedLabelForCarrierValue(stubPreset.value)
       : route.expectedLabel
 
-    const priceMatches = !error && customerLabel === expectedLabel
+    const priceMatches = !error && !carrierOutage && customerLabel === expectedLabel
     const zipMatches = called && String(observedZip) === route.zip
     const wrongZipDetected = called && !zipMatches
     const wrongZipWithMatchingPrice = priceMatches && wrongZipDetected
     const matches = priceMatches && zipMatches
-    const isFalsyZeroBug = !error && called && rawValue === 0 && customerLabel === 'Unavailable'
+    const isFalsyZeroBug = !error && !carrierOutage && called && rawValue === 0 && customerLabel === 'Unavailable'
+    const isRetryRecovered = isRetry && !error && !carrierOutage && matches
+    const clearedStaleLabel = carrierOutage
+      ? (opts.clearedStaleLabel !== undefined ? opts.clearedStaleLabel : priorShown)
+      : null
+    const priceCleared = carrierOutage
+    const failureKind = carrierOutage
+      ? 'transport-failure'
+      : (called && !carrierThrew && rawValue === null ? 'no-route' : error ? 'service-error' : 'quote')
 
     let verdict = 'match'
     let branchNote = ''
-    if (error) {
+    if (carrierOutage) {
+      verdict = 'outage'
+      const staleNote = clearedStaleLabel
+        ? `Stale customer price "${clearedStaleLabel}" was cleared to "—". `
+        : 'Customer price is cleared to "—". '
+      branchNote = `Local carrier threw "${error}" for ZIP "${observedZip}" during shippingLabel(). ${staleNote}Unlike null (no route → "Unavailable"), a thrown error is a transport failure — retry the quote when the carrier recovers.`
+      outageState = 'failed'
+      outageRouteId = route.id
+      outageClearedPrice = clearedStaleLabel
+    } else if (error) {
       verdict = 'error'
       branchNote = 'shippingLabel threw an error: ' + error
     } else if (!called) {
@@ -254,13 +350,20 @@ export function createQuoteSession(shippingLabelFn) {
       branchNote = `Displayed price "${customerLabel}" matches expected "${expectedLabel}", but the spy caught quote("${observedZip}") instead of requested ZIP "${route.zip}". ${activeProviderMode === 'stub' ? `The stub returned ${described.rawText} regardless of ZIP, so price alone hid the wrong destination.` : `Fixture returned ${described.rawText} for "${observedZip}", masking the wrong destination.`}`
     } else if (isFalsyZeroBug) {
       verdict = 'falsy-zero'
-      branchNote = (wrongZipDetected
-        ? `Spy caught wrong ZIP "${observedZip}" (expected "${route.zip}"). `
-        : '')
+      branchNote = (isRetry
+        ? `Retry reached the carrier for ZIP "${observedZip}" (outage cleared), but `
+        : wrongZipDetected
+          ? `Spy caught wrong ZIP "${observedZip}" (expected "${route.zip}"). `
+          : '')
         + 'Carrier returned 0 (number), not null. Because !0 is true in JavaScript, if (!cents) returned "Unavailable" before reaching if (cents === 0).'
+      if (isRetry) outageState = 'recovered'
     } else if (wrongZipDetected) {
       verdict = 'wrong-zip'
       branchNote = `Spy caught wrong ZIP "${observedZip}" (expected "${route.zip}"). ${providerLabel} returned ${described.rawText} (${described.typeLabel}) and customer saw "${customerLabel}" instead of "${expectedLabel}".`
+    } else if (isRetryRecovered) {
+      verdict = 'retry-recovered'
+      outageState = 'recovered'
+      branchNote = `Retry succeeded for ZIP "${observedZip}": ${providerLabel} returned ${described.rawText} (${described.typeLabel}) and customer now sees fresh "${customerLabel}" after the earlier outage.`
     } else if (rawValue === 0 && customerLabel === 'Free') {
       verdict = 'match'
       branchNote = `${providerLabel} received ZIP "${observedZip}" and returned 0 (number). Narrowing the null guard let execution reach if (cents === 0) and show "Free".`
@@ -273,9 +376,11 @@ export function createQuoteSession(shippingLabelFn) {
     } else {
       verdict = 'mismatch'
       branchNote = `Returned "${customerLabel}" for raw value ${described.rawText} (${described.typeLabel}); expected "${expectedLabel}".`
+      if (isRetry) outageState = 'recovered'
     }
 
     const requestSeq = history.length + 1
+    const displayedLabel = carrierOutage ? '—' : (error ? 'Error' : customerLabel)
     const entry = {
       seq: requestSeq,
       routeId: route.id,
@@ -292,12 +397,19 @@ export function createQuoteSession(shippingLabelFn) {
       callCount: spy.calls.length,
       calls: spy.calls.map(c => ({ ...c, args: [...c.args] })),
       observedZip,
+      carrierThrew,
+      carrierOutage,
+      failureKind,
+      priceCleared,
+      clearedStaleLabel,
+      isRetry,
+      isRetryRecovered,
       rawValue,
       rawText: described.rawText,
       typeLabel: described.typeLabel,
       isFalsy: described.isFalsy,
       falsyText: described.falsyText,
-      customerLabel: error ? 'Error' : customerLabel,
+      customerLabel: displayedLabel,
       expectedLabel,
       priceMatches,
       zipMatches,
@@ -312,7 +424,10 @@ export function createQuoteSession(shippingLabelFn) {
 
     if (spy.calls.length > 0) {
       for (const call of spy.calls) {
-        const callDescribed = describeCarrierValue(call.returned)
+        const callThrew = call.outcome === 'threw'
+        const callDescribed = callThrew
+          ? { rawText: 'THREW: ' + call.error, typeLabel: 'exception (Error)' }
+          : describeCarrierValue(call.returned)
         const callZipMatches = String(call.zip) === route.zip
         const callWrongZipPriceMatch = priceMatches && !callZipMatches
         spyLog.push({
@@ -323,6 +438,11 @@ export function createQuoteSession(shippingLabelFn) {
           requestedZip: route.zip,
           actualZip: call.zip,
           called: true,
+          outcome: call.outcome,
+          error: call.error,
+          isRetry,
+          clearedStaleLabel: callThrew ? clearedStaleLabel : null,
+          failureKind: callThrew ? 'transport-failure' : (call.returned === null ? 'no-route' : 'quote'),
           zipMatches: callZipMatches,
           providerMode: activeProviderMode,
           providerLabel,
@@ -334,13 +454,17 @@ export function createQuoteSession(shippingLabelFn) {
           expectedLabel,
           priceMatches,
           wrongZipWithMatchingPrice: callWrongZipPriceMatch,
-          verdict: error
-            ? 'error'
-            : callWrongZipPriceMatch
-              ? 'wrong-zip-price-match'
-              : !callZipMatches
-                ? 'wrong-zip'
-                : priceMatches ? 'match' : 'mismatch'
+          verdict: callThrew
+            ? 'outage'
+            : error
+              ? 'error'
+              : isRetryRecovered && callZipMatches
+                ? 'retry-recovered'
+                : callWrongZipPriceMatch
+                  ? 'wrong-zip-price-match'
+                  : !callZipMatches
+                    ? 'wrong-zip'
+                    : priceMatches ? 'match' : 'mismatch'
         })
       }
     } else {
@@ -352,6 +476,11 @@ export function createQuoteSession(shippingLabelFn) {
         requestedZip: route.zip,
         actualZip: null,
         called: false,
+        outcome: 'not-called',
+        error,
+        isRetry,
+        clearedStaleLabel: null,
+        failureKind,
         zipMatches: false,
         providerMode: activeProviderMode,
         providerLabel,
@@ -381,7 +510,43 @@ export function createQuoteSession(shippingLabelFn) {
     providerMode = 'stub'
     stubPresetId = 'paid-500'
     workflowMode = 'wrong-zip'
+    outageState = 'idle'
+    outageRouteId = null
+    outageClearedPrice = null
     return requestQuote(routeId)
+  }
+
+  function runOutageCase(routeId) {
+    const targetId = routeId || (selectedRouteId === 'none' ? 'paid' : selectedRouteId)
+    if (!ROUTES_BY_ID.has(targetId)) throw new RangeError('Unknown quote route: ' + targetId)
+    selectedRouteId = targetId
+    workflowMode = 'normal'
+
+    const hasPriorSuccess = Boolean(
+      latest &&
+      latest.routeId === targetId &&
+      !latest.carrierOutage &&
+      !latest.error &&
+      latest.rawValue !== null &&
+      latest.customerLabel &&
+      latest.customerLabel !== '—'
+    )
+    if (!hasPriorSuccess) {
+      providerMode = 'fixture'
+      outageState = 'idle'
+      requestQuote(targetId)
+    }
+    const staleLabel = latest ? latest.customerLabel : null
+    providerMode = 'outage'
+    return requestQuote(targetId, { clearedStaleLabel: staleLabel })
+  }
+
+  function retryOutageQuote() {
+    const targetId = outageRouteId || selectedRouteId
+    selectedRouteId = targetId
+    providerMode = 'fixture'
+    workflowMode = 'normal'
+    return requestQuote(targetId, { isRetry: true })
   }
 
   function checkAllRoutes() {
@@ -399,6 +564,9 @@ export function createQuoteSession(shippingLabelFn) {
     history = []
     spyLog = []
     byRoute = new Map()
+    outageState = 'idle'
+    outageRouteId = null
+    outageClearedPrice = null
     return snapshot()
   }
 
@@ -415,11 +583,17 @@ export function createQuoteSession(shippingLabelFn) {
     const hasDefect = routeResults.some(r => r.entry && !r.entry.matches)
     const wrongZipCount = spyLog.filter(c => c.called && !c.zipMatches).length
     const wrongZipMatchedPriceCount = spyLog.filter(c => c.wrongZipWithMatchingPrice).length
+    const outageFailedCallCount = spyLog.filter(c => c.outcome === 'threw').length
+    const outageRecoveredCallCount = spyLog.filter(c => c.isRetry && c.outcome === 'returned' && c.zipMatches).length
+    const noRouteCallCount = spyLog.filter(c => c.outcome === 'returned' && c.rawValue === null).length
 
     let status = 'idle'
     let summary = 'Select a destination and request a delivery quote to compare the customer label with the local fixture carrier.'
     if (latest) {
-      if (latest.error) {
+      if (latest.carrierOutage) {
+        status = 'outage'
+        summary = latest.branchNote
+      } else if (latest.error) {
         status = 'error'
         summary = latest.branchNote
       } else if (latest.wrongZipWithMatchingPrice) {
@@ -431,6 +605,9 @@ export function createQuoteSession(shippingLabelFn) {
       } else if (latest.wrongZipDetected) {
         status = 'wrong-zip'
         summary = `Spy caught wrong ZIP "${latest.observedZip}" for ${latest.name} (requested "${latest.requestedZip}").`
+      } else if (latest.isRetryRecovered) {
+        status = 'retry-recovered'
+        summary = `Retry succeeded for ${latest.name} (${latest.zip}): customer sees fresh "${latest.customerLabel}" after earlier carrier outage (spy recorded both failed and successful calls).`
       } else if (!latest.matches) {
         status = 'mismatch'
         summary = `Mismatch on ${latest.name} (${latest.zip}): customer sees "${latest.customerLabel}", expected "${latest.expectedLabel}".`
@@ -453,6 +630,9 @@ export function createQuoteSession(shippingLabelFn) {
       stubPresetId,
       stubPreset,
       workflowMode,
+      outageState,
+      outageRouteId,
+      outageClearedPrice,
       isNormalService: isNormalService(),
       latest: latest ? { ...latest } : null,
       history: history.map(e => ({ ...e })),
@@ -460,6 +640,9 @@ export function createQuoteSession(shippingLabelFn) {
       spyCallCount: spyLog.length,
       wrongZipCount,
       wrongZipMatchedPriceCount,
+      outageFailedCallCount,
+      outageRecoveredCallCount,
+      noRouteCallCount,
       routeResults,
       checkedCount,
       freeEntry: freeEntry ? { ...freeEntry } : null,
@@ -477,6 +660,8 @@ export function createQuoteSession(shippingLabelFn) {
     setStubPreset,
     setWorkflowMode,
     runWrongDestinationCase,
+    runOutageCase,
+    retryOutageQuote,
     restoreNormalService,
     clearSpyLog,
     requestQuote,
@@ -576,6 +761,58 @@ export function evaluateSpyDiagnosis(choiceId, snap) {
   }
 }
 
+export function evaluateOutageDiagnosis(choiceId, snap) {
+  if (!choiceId) {
+    return {
+      state: 'invalid',
+      headline: 'Choose an explanation before checking.',
+      detail: 'Reproduce a carrier outage after a quote, retry it, and compare the thrown failure with Remote Island (99950) returning null.'
+    }
+  }
+  const observedOutage = (snap?.outageFailedCallCount || 0) > 0
+  const observedRetry = (snap?.outageRecoveredCallCount || 0) > 0
+  if (choiceId === 'transport-vs-null') {
+    if (observedOutage && observedRetry) {
+      return {
+        state: 'correct',
+        headline: 'Correct — a thrown error is a retryable transport failure with no valid price, while null is a valid "no route" answer.',
+        detail: 'Clearing the stale price prevented showing an old quote during the outage, the spy recorded both the thrown lookup and the successful retry for the same ZIP, and Remote Island (99950) remains a distinct null no-route response ("Unavailable").'
+      }
+    }
+    if (observedOutage) {
+      return {
+        state: 'correct-unverified',
+        headline: 'Right distinction — now click Retry quote to verify recovery for the requested ZIP in the Call Spy.',
+        detail: 'You observed the local carrier throw and clear the stale price. Click Retry quote next so the spy logs both the failed call and the successful retry.'
+      }
+    }
+    return {
+      state: 'correct-unverified',
+      headline: 'Right distinction — now click Reproduce outage after quote and then Retry quote to verify both calls live.',
+      detail: 'Watch the prior price clear to "—" on the thrown error (distinct from "Unavailable"), then recover on retry for the requested ZIP.'
+    }
+  }
+  if (choiceId === 'show-unavailable') {
+    return {
+      state: 'incorrect',
+      headline: 'Not quite — showing "Unavailable" confuses a temporary outage with an unsupported ZIP.',
+      detail: 'Remote Island (99950) returns null because no carrier route exists. A thrown error means the carrier failed to answer right now, so the UI must clear any stale price and offer a retry.'
+    }
+  }
+  if (choiceId === 'keep-stale-price') {
+    return {
+      state: 'incorrect',
+      headline: 'Not quite — keeping a stale price hides the failed lookup from the customer.',
+      detail: 'Once the carrier throws, the previous "$5.00" quote cannot be trusted. Clear the displayed price to "—" until a retry succeeds.'
+    }
+  }
+  return {
+    state: 'incorrect',
+    headline: 'Not quite — check the Call Spy rows after clicking Retry quote.',
+    detail: 'Retrying runs the real service workflow again and logs a fresh successful carrier call for the requested ZIP after the earlier thrown call.'
+  }
+}
+
 export function renderQuoteSvg(entry) {
   const cyan = '#62dcea'
   const orange = '#ff986a'
@@ -600,25 +837,41 @@ export function renderQuoteSvg(entry) {
   }
 
   const outColor = entry.matches ? mint : orange
-  const carrierColor = (entry.isFalsyZeroBug || entry.wrongZipDetected) ? orange : cyan
-  const arrow1Color = entry.wrongZipDetected ? orange : cyan
-  const providerHeading = entry.providerMode === 'stub' ? 'STUB CARRIER + SPY' : 'FIXTURE CARRIER'
-  const carrierSubline = entry.wrongZipDetected
-    ? `SPY ARG: "${entry.observedZip}" (!= ${entry.zip})`
-    : entry.providerMode === 'stub'
-      ? `spy zip: ${entry.observedZip} · ${entry.typeLabel}`
-      : `typeof: ${entry.typeLabel}`
-  const statusLine = entry.matches
-    ? 'Matches expected'
-    : entry.wrongZipWithMatchingPrice
-      ? 'PRICE OK · WRONG ZIP!'
-      : entry.isFalsyZeroBug
-        ? 'FALSY 0 TRAP (!0)'
-        : entry.wrongZipDetected
-          ? 'WRONG ZIP SENT'
-          : 'Expected ' + entry.expectedLabel
+  const carrierColor = entry.carrierOutage || entry.isFalsyZeroBug || entry.wrongZipDetected
+    ? orange
+    : entry.isRetryRecovered ? mint : cyan
+  const arrow1Color = entry.wrongZipDetected ? orange : entry.isRetryRecovered ? mint : cyan
+  const providerHeading = entry.carrierOutage
+    ? 'OUTAGE CARRIER + SPY'
+    : entry.isRetryRecovered
+      ? 'RETRY CARRIER + SPY'
+      : entry.providerMode === 'stub' ? 'STUB CARRIER + SPY' : 'FIXTURE CARRIER'
+  const carrierValueLine = entry.carrierOutage ? 'THREW ERROR' : entry.rawText
+  const carrierSubline = entry.carrierOutage
+    ? `spy zip: ${entry.observedZip} · threw`
+    : entry.wrongZipDetected
+      ? `SPY ARG: "${entry.observedZip}" (!= ${entry.zip})`
+      : entry.isRetryRecovered
+        ? `spy zip: ${entry.observedZip} · retry ok`
+        : entry.providerMode === 'stub'
+          ? `spy zip: ${entry.observedZip} · ${entry.typeLabel}`
+          : `typeof: ${entry.typeLabel}`
+  const customerValueLine = entry.carrierOutage ? '— (cleared)' : entry.customerLabel
+  const statusLine = entry.carrierOutage
+    ? 'TRANSPORT FAILURE'
+    : entry.isRetryRecovered
+      ? 'RECOVERED ON RETRY'
+      : entry.matches
+        ? 'Matches expected'
+        : entry.wrongZipWithMatchingPrice
+          ? 'PRICE OK · WRONG ZIP!'
+          : entry.isFalsyZeroBug
+            ? 'FALSY 0 TRAP (!0)'
+            : entry.wrongZipDetected
+              ? 'WRONG ZIP SENT'
+              : 'Expected ' + entry.expectedLabel
 
-  return `<svg viewBox="0 0 640 132" role="img" aria-label="Quote trace for ${esc(entry.zip)}: spy observed ZIP ${esc(entry.observedZip ?? 'none')}, carrier returned ${esc(entry.rawText)} (${esc(entry.typeLabel)}), customer sees ${esc(entry.customerLabel)}">`
+  return `<svg viewBox="0 0 640 132" role="img" aria-label="Quote trace for ${esc(entry.zip)}: spy observed ZIP ${esc(entry.observedZip ?? 'none')}, carrier ${entry.carrierOutage ? 'threw error' : 'returned ' + esc(entry.rawText) + ' (' + esc(entry.typeLabel) + ')'}, customer sees ${esc(customerValueLine)}">`
     + `<rect x="16" y="24" width="174" height="84" fill="#122129" stroke="${cyan}" stroke-width="1.5"/>`
     + `<text x="103" y="46" fill="${dim}" font-size="11" text-anchor="middle">DESTINATION</text>`
     + `<text x="103" y="69" fill="${paper}" font-size="15" font-weight="bold" text-anchor="middle">ZIP ${esc(entry.zip)}</text>`
@@ -626,12 +879,12 @@ export function renderQuoteSvg(entry) {
     + `<path d="M196 66H226M219 60L226 66 219 72" fill="none" stroke="${arrow1Color}" stroke-width="2"/>`
     + `<rect x="232" y="24" width="176" height="84" fill="#172731" stroke="${carrierColor}" stroke-width="2"/>`
     + `<text x="320" y="46" fill="${dim}" font-size="11" text-anchor="middle">${esc(providerHeading)}</text>`
-    + `<text x="320" y="69" fill="${paper}" font-size="15" font-weight="bold" text-anchor="middle">${esc(entry.rawText)}</text>`
+    + `<text x="320" y="69" fill="${paper}" font-size="15" font-weight="bold" text-anchor="middle">${esc(carrierValueLine)}</text>`
     + `<text x="320" y="91" fill="${carrierColor}" font-size="11" text-anchor="middle">${esc(carrierSubline)}</text>`
     + `<path d="M414 66H444M437 60L444 66 437 72" fill="none" stroke="${outColor}" stroke-width="2"/>`
     + `<rect x="450" y="24" width="174" height="84" fill="#122129" stroke="${outColor}" stroke-width="2"/>`
     + `<text x="537" y="46" fill="${dim}" font-size="11" text-anchor="middle">CUSTOMER LABEL</text>`
-    + `<text x="537" y="69" fill="${outColor}" font-size="16" font-weight="bold" text-anchor="middle">${esc(entry.customerLabel)}</text>`
+    + `<text x="537" y="69" fill="${outColor}" font-size="16" font-weight="bold" text-anchor="middle">${esc(customerValueLine)}</text>`
     + `<text x="537" y="91" fill="${outColor}" font-size="11" text-anchor="middle">${esc(statusLine)}</text>`
     + `</svg>`
 }
@@ -691,6 +944,9 @@ export function quoteDesk(code) {
      <strong id="customerLabelOut">—</strong>
     </div>
     <p id="customerExpectText" class="customerQuoteMeta">Expected for Tampa Hub: $5.00. Click Request delivery quote.</p>
+    <div id="customerRetryRow" class="customerRetryRow" hidden>
+     <button type="button" id="customerRetryBtn" class="quotePrimary">Retry quote</button>
+    </div>
    </div>
   </div>
 
@@ -724,27 +980,28 @@ export function quoteDesk(code) {
 
  <section class="quoteLedger" aria-labelledby="quoteSpyHeading">
   <div class="between">
-   <h2 id="quoteSpyHeading">3. Carrier Stub &amp; Call Spy</h2>
+   <h2 id="quoteSpyHeading">3. Carrier Stub, Outage &amp; Call Spy</h2>
    <span id="spyCountBadge" class="predictRule">0 carrier calls observed</span>
   </div>
 
   <div class="quoteDoubleRoles">
    <div class="quoteRoleBox" data-role="stub">
-    <strong>Stub controls what returns</strong>
-    Swap the fixture carrier for a canned value (<code>500</code>, <code>0</code>, <code>null</code>, <code>1250</code>). A stub feeds controlled outputs into <code>shippingLabel</code>, but does not verify which ZIP was passed.
+    <strong>Stub controls what returns (or throws)</strong>
+    Swap the fixture carrier for a canned value (<code>500</code>, <code>0</code>, <code>null</code>, <code>1250</code>) or an outage error. A stub controls outputs, but does not verify which ZIP was passed.
    </div>
    <div class="quoteRoleBox" data-role="spy">
     <strong>Spy observes what was called</strong>
-    Wraps the active carrier inside the real service workflow to record every call, the exact <code>zip</code> argument received, and the value returned — catching wrong destinations even when the price matches.
+    Wraps the active carrier inside the real service workflow to record every call — exact <code>zip</code> argument, returned values, thrown errors, and retries.
    </div>
   </div>
 
   <div class="quoteStubControls">
    <div class="quoteControlGroup">
-    <span class="quoteControlLabel">Quote provider (Stub controls output)</span>
+    <span class="quoteControlLabel">Quote provider (Stub / Outage)</span>
     <div class="missingModeRow" role="group" aria-label="Quote provider mode">
      <button type="button" id="providerFixtureBtn" class="dispatchToggle" aria-pressed="true">Fixture carrier (normal)</button>
      <button type="button" id="providerStubBtn" class="dispatchToggle" aria-pressed="false">Controllable stub</button>
+     <button type="button" id="providerOutageBtn" class="dispatchToggle" aria-pressed="false">Outage carrier (throws)</button>
     </div>
     <div class="missingModeRow" role="group" aria-label="Stub return value">
      ${stubButtons}
@@ -763,6 +1020,20 @@ export function quoteDesk(code) {
      <button type="button" id="clearSpyLogBtn" class="dispatchGhost">Clear spy log</button>
     </div>
    </div>
+  </div>
+
+  <div id="quoteOutageBox" class="quoteOutageBox" data-state="idle">
+   <div class="between">
+    <span class="quoteControlLabel">Optional carrier outage &amp; retry investigation</span>
+    <span class="predictRule">throw Error (retryable) ≠ null (no route)</span>
+   </div>
+   <p class="quoteOutageContrast">Reproduce a local carrier throw after a successful quote: stale customer price clears to <code>—</code> (not <code>Unavailable</code>), then retry for the same requested ZIP and inspect both failed and successful calls in the Spy log below.</p>
+   <div class="dispatchActions">
+    <button type="button" id="runOutageCaseBtn" class="dispatchWarn">Reproduce outage after quote</button>
+    <button type="button" id="retryOutageBtn" class="quotePrimary" disabled>Retry quote</button>
+    <button type="button" id="outageRestoreNormalBtn" class="dispatchSecondary" disabled>Back to normal service</button>
+   </div>
+   <p id="outageSummary" class="quoteStatus predictDetail" role="status" aria-live="polite">Click Reproduce outage after quote to make the local carrier throw after a valid price, clear the stale price, and unlock Retry quote.</p>
   </div>
 
   <p id="spySummary" class="quoteStatus predictDetail" role="status" aria-live="polite">Every quote request runs through the live spy. Try Run wrong-destination case to see a matching $5.00 price hide ZIP ${WRONG_DESTINATION_ZIP}.</p>
@@ -800,6 +1071,24 @@ export function quoteDesk(code) {
    <div id="spyDiagnosisFeedback" class="challengeFeedback" data-state="idle" role="status" aria-live="polite">
     <p id="spyDiagnosisHeadline">Run the wrong-destination case above, compare the matching customer price with the Spy table, then pick the cause.</p>
     <p id="spyDiagnosisDetail" class="predictDetail"></p>
+   </div>
+  </div>
+
+  <div class="quoteDiagnosis">
+   <div class="challengeField">
+    <label for="outageDiagnosisSelect">Investigate outage vs. no route: how should the quote desk handle a thrown carrier error differently from <code>null</code> (<code>99950</code>)?</label>
+    <select id="outageDiagnosisSelect">
+     <option value="">Choose your explanation…</option>
+     ${OUTAGE_DIAGNOSIS_OPTIONS.map(o => `<option value="${o.id}">${esc(o.label)}</option>`).join('')}
+    </select>
+   </div>
+   <div class="challengeActions">
+    <button type="button" id="checkOutageDiagnosis" class="quotePrimary">Check explanation</button>
+    <button type="button" id="resetOutageDiagnosis" class="dispatchGhost">Clear</button>
+   </div>
+   <div id="outageDiagnosisFeedback" class="challengeFeedback" data-state="idle" role="status" aria-live="polite">
+    <p id="outageDiagnosisHeadline">Reproduce an outage after a quote, click Retry quote, and compare the thrown failure with Remote Island (99950) returning null.</p>
+    <p id="outageDiagnosisDetail" class="predictDetail"></p>
    </div>
   </div>
  </section>
@@ -896,6 +1185,8 @@ export function connectQuoteDesk({
   const customerBadge = doc.getElementById('customerBadge')
   const customerLabelOut = doc.getElementById('customerLabelOut')
   const customerExpectText = doc.getElementById('customerExpectText')
+  const customerRetryRow = doc.getElementById('customerRetryRow')
+  const customerRetryBtn = doc.getElementById('customerRetryBtn')
   const traceSvg = doc.getElementById('quoteTraceSvg')
   const xrayPanel = doc.getElementById('quoteXrayPanel')
   const xrayRawValue = doc.getElementById('xrayRawValue')
@@ -905,12 +1196,18 @@ export function connectQuoteDesk({
 
   const providerFixtureBtn = doc.getElementById('providerFixtureBtn')
   const providerStubBtn = doc.getElementById('providerStubBtn')
+  const providerOutageBtn = doc.getElementById('providerOutageBtn')
   const stubPresetButtons = STUB_PRESETS.map(p => doc.getElementById('stubPreset-' + p.id))
   const workflowNormalBtn = doc.getElementById('workflowNormalBtn')
   const workflowWrongZipBtn = doc.getElementById('workflowWrongZipBtn')
   const runWrongDestCaseBtn = doc.getElementById('runWrongDestCaseBtn')
   const spyRestoreNormalBtn = doc.getElementById('spyRestoreNormalBtn')
   const clearSpyLogBtn = doc.getElementById('clearSpyLogBtn')
+  const quoteOutageBox = doc.getElementById('quoteOutageBox')
+  const runOutageCaseBtn = doc.getElementById('runOutageCaseBtn')
+  const retryOutageBtn = doc.getElementById('retryOutageBtn')
+  const outageRestoreNormalBtn = doc.getElementById('outageRestoreNormalBtn')
+  const outageSummary = doc.getElementById('outageSummary')
   const spyCountBadge = doc.getElementById('spyCountBadge')
   const spySummary = doc.getElementById('spySummary')
   const spyLogRows = doc.getElementById('spyLogRows')
@@ -920,6 +1217,12 @@ export function connectQuoteDesk({
   const spyDiagnosisFeedback = doc.getElementById('spyDiagnosisFeedback')
   const spyDiagnosisHeadline = doc.getElementById('spyDiagnosisHeadline')
   const spyDiagnosisDetail = doc.getElementById('spyDiagnosisDetail')
+  const outageDiagnosisSelect = doc.getElementById('outageDiagnosisSelect')
+  const checkOutageDiagnosisBtn = doc.getElementById('checkOutageDiagnosis')
+  const resetOutageDiagnosisBtn = doc.getElementById('resetOutageDiagnosis')
+  const outageDiagnosisFeedback = doc.getElementById('outageDiagnosisFeedback')
+  const outageDiagnosisHeadline = doc.getElementById('outageDiagnosisHeadline')
+  const outageDiagnosisDetail = doc.getElementById('outageDiagnosisDetail')
 
   const summaryBadge = doc.getElementById('quoteSummaryBadge')
   const overallSummary = doc.getElementById('quoteOverallSummary')
@@ -936,20 +1239,26 @@ export function connectQuoteDesk({
     requestBtn,
     checkAllBtn,
     resetBtn,
+    customerRetryBtn,
     providerFixtureBtn,
     providerStubBtn,
+    providerOutageBtn,
     ...stubPresetButtons,
     workflowNormalBtn,
     workflowWrongZipBtn,
     runWrongDestCaseBtn,
     spyRestoreNormalBtn,
-    clearSpyLogBtn
+    clearSpyLogBtn,
+    runOutageCaseBtn,
+    retryOutageBtn,
+    outageRestoreNormalBtn
   ].filter(Boolean)
 
   let session = null
   let reloadCount = 0
   let diagnosisSubmitted = false
   let spyDiagnosisSubmitted = false
+  let outageDiagnosisSubmitted = false
 
   function setDisabled(disabled) {
     for (const btn of controls) btn.disabled = disabled
@@ -987,6 +1296,22 @@ export function connectQuoteDesk({
     if (spyDiagnosisDetail) spyDiagnosisDetail.textContent = res.detail
   }
 
+  function renderOutageDiagnosis() {
+    if (!outageDiagnosisFeedback) return
+    if (!outageDiagnosisSubmitted) {
+      outageDiagnosisFeedback.dataset.state = 'idle'
+      if (outageDiagnosisHeadline) {
+        outageDiagnosisHeadline.textContent = 'Reproduce an outage after a quote, click Retry quote, and compare the thrown failure with Remote Island (99950) returning null.'
+      }
+      if (outageDiagnosisDetail) outageDiagnosisDetail.textContent = ''
+      return
+    }
+    const res = evaluateOutageDiagnosis(outageDiagnosisSelect?.value || '', session?.snapshot())
+    outageDiagnosisFeedback.dataset.state = res.state
+    if (outageDiagnosisHeadline) outageDiagnosisHeadline.textContent = res.headline
+    if (outageDiagnosisDetail) outageDiagnosisDetail.textContent = res.detail
+  }
+
   function render(snap) {
     routeButtons.forEach((btn, idx) => {
       if (!btn || typeof btn.setAttribute !== 'function') return
@@ -998,6 +1323,9 @@ export function connectQuoteDesk({
     }
     if (providerStubBtn && typeof providerStubBtn.setAttribute === 'function') {
       providerStubBtn.setAttribute('aria-pressed', snap.providerMode === 'stub' ? 'true' : 'false')
+    }
+    if (providerOutageBtn && typeof providerOutageBtn.setAttribute === 'function') {
+      providerOutageBtn.setAttribute('aria-pressed', snap.providerMode === 'outage' ? 'true' : 'false')
     }
     stubPresetButtons.forEach((btn, idx) => {
       if (!btn || typeof btn.setAttribute !== 'function') return
@@ -1015,6 +1343,10 @@ export function connectQuoteDesk({
     if (modeText) {
       if (snap.isNormalService) {
         modeText.textContent = 'Mode: Normal service · Fixture carrier (real docs/quotes/service.mjs)'
+      } else if (snap.providerMode === 'outage' || snap.outageState === 'failed') {
+        modeText.textContent = 'Mode: Carrier outage investigation (local carrier throws) · Stale price cleared · Call spy active'
+      } else if (snap.outageState === 'recovered') {
+        modeText.textContent = 'Mode: Outage recovered on retry · Call spy recorded failed + successful calls'
       } else {
         const providerPart = snap.providerMode === 'stub'
           ? `Controllable stub (returns ${snap.stubPreset.label})`
@@ -1032,8 +1364,17 @@ export function connectQuoteDesk({
     if (spyRestoreNormalBtn) {
       spyRestoreNormalBtn.disabled = snap.isNormalService
     }
+    if (outageRestoreNormalBtn) {
+      outageRestoreNormalBtn.disabled = snap.isNormalService
+    }
     if (serviceTag) {
-      if (snap.workflowMode === 'wrong-zip') {
+      if (snap.providerMode === 'outage' || snap.outageState === 'failed') {
+        serviceTag.dataset.mode = 'bug'
+        serviceTag.textContent = 'CARRIER OUTAGE'
+      } else if (snap.outageState === 'recovered') {
+        serviceTag.dataset.mode = 'recovered'
+        serviceTag.textContent = 'RETRY RECOVERED'
+      } else if (snap.workflowMode === 'wrong-zip') {
         serviceTag.dataset.mode = 'bug'
         serviceTag.textContent = 'WRONG-ZIP BUG'
       } else if (snap.providerMode === 'stub') {
@@ -1045,16 +1386,18 @@ export function connectQuoteDesk({
       }
     }
     if (xrayRule) {
-      xrayRule.textContent = snap.providerMode === 'stub'
-        ? `spy(stub → ${snap.stubPreset.value === null ? 'null' : snap.stubPreset.value}) → shippingLabel()`
-        : 'spy(fixtureCarrier(zip)) → shippingLabel()'
+      xrayRule.textContent = snap.providerMode === 'outage'
+        ? 'spy(outageCarrier → throws Error) → shippingLabel()'
+        : snap.providerMode === 'stub'
+          ? `spy(stub → ${snap.stubPreset.value === null ? 'null' : snap.stubPreset.value}) → shippingLabel()`
+          : 'spy(fixtureCarrier(zip)) → shippingLabel()'
     }
 
     const sel = snap.selectedRoute
     const normalShown = snap.routeResults.find(r => r.route.id === sel.id)?.entry || null
     const shown = snap.latest && snap.latest.routeId === sel.id && snap.latest.providerMode === snap.providerMode && snap.latest.workflowMode === snap.workflowMode
       ? snap.latest
-      : snap.isNormalService ? normalShown : null
+      : (snap.isNormalService || snap.outageState === 'recovered') ? normalShown : null
 
     const expectedForMode = snap.providerMode === 'stub'
       ? snap.stubPreset.expectedLabel
@@ -1064,30 +1407,79 @@ export function connectQuoteDesk({
     if (customerBox) {
       customerBox.dataset.state = !shown
         ? 'idle'
-        : shown.error
-          ? 'error'
-          : shown.matches ? 'match' : 'defect'
+        : shown.carrierOutage
+          ? 'outage'
+          : shown.error
+            ? 'error'
+            : shown.matches ? 'match' : 'defect'
     }
     if (customerBadge) {
       customerBadge.textContent = !shown
         ? 'Ready'
-        : shown.error
-          ? 'Error'
-          : shown.wrongZipWithMatchingPrice
-            ? 'Price matches · Wrong ZIP'
-            : shown.matches ? 'Matches rule' : 'Mismatch'
+        : shown.carrierOutage
+          ? 'Lookup failed · Retry'
+          : shown.error
+            ? 'Error'
+            : shown.isRetryRecovered
+              ? 'Recovered on retry'
+              : shown.wrongZipWithMatchingPrice
+                ? 'Price matches · Wrong ZIP'
+                : shown.matches ? 'Matches rule' : 'Mismatch'
     }
     if (customerLabelOut) {
       customerLabelOut.textContent = shown ? shown.customerLabel : '—'
     }
     if (customerExpectText) {
       customerExpectText.textContent = !shown
-        ? `Expected for ${sel.name}${snap.providerMode === 'stub' ? ` (stub ${snap.stubPreset.label})` : ''}: ${expectedForMode}. Click Request delivery quote.`
-        : shown.wrongZipWithMatchingPrice
-          ? `Displayed "${shown.customerLabel}" matches expected "${shown.expectedLabel}", but the spy caught ZIP ${shown.observedZip} instead of ${shown.requestedZip}.`
-          : shown.matches
-            ? `Expected "${shown.expectedLabel}" — matches customer label (spy confirmed ZIP ${shown.observedZip}).`
-            : `Expected "${shown.expectedLabel}", but customer sees "${shown.customerLabel}".`
+        ? (snap.providerMode === 'outage'
+          ? `Outage carrier armed for ${sel.name} (ZIP ${sel.zip}). Click Request delivery quote to reproduce a failed lookup.`
+          : `Expected for ${sel.name}${snap.providerMode === 'stub' ? ` (stub ${snap.stubPreset.label})` : ''}: ${expectedForMode}. Click Request delivery quote.`)
+        : shown.carrierOutage
+          ? `Transport failure (${shown.error}) — ${shown.clearedStaleLabel ? `stale price "${shown.clearedStaleLabel}" cleared. ` : 'no price displayed. '}Not "Unavailable" (no route); retry when the carrier recovers.`
+          : shown.isRetryRecovered
+            ? `Retry succeeded for ZIP ${shown.observedZip}: carrier returned ${shown.rawText} → "${shown.customerLabel}" (fresh quote after earlier outage).`
+            : shown.wrongZipWithMatchingPrice
+              ? `Displayed "${shown.customerLabel}" matches expected "${shown.expectedLabel}", but the spy caught ZIP ${shown.observedZip} instead of ${shown.requestedZip}.`
+              : shown.matches
+                ? `Expected "${shown.expectedLabel}" — matches customer label (spy confirmed ZIP ${shown.observedZip}).`
+                : `Expected "${shown.expectedLabel}", but customer sees "${shown.customerLabel}".`
+    }
+    if (customerRetryRow) {
+      customerRetryRow.hidden = !(shown && shown.carrierOutage)
+    }
+    if (customerRetryBtn) {
+      customerRetryBtn.disabled = !(shown && shown.carrierOutage)
+      customerRetryBtn.textContent = shown && shown.carrierOutage
+        ? `Retry quote for ZIP ${shown.requestedZip}`
+        : 'Retry quote'
+    }
+
+    if (quoteOutageBox) {
+      quoteOutageBox.dataset.state = snap.outageState
+    }
+    if (retryOutageBtn) {
+      const canRetry = snap.outageState === 'failed'
+      retryOutageBtn.disabled = !canRetry
+      retryOutageBtn.textContent = canRetry && snap.outageRouteId
+        ? `Retry quote (ZIP ${ROUTES_BY_ID.get(snap.outageRouteId)?.zip || sel.zip})`
+        : 'Retry quote'
+    }
+    if (outageSummary) {
+      if (snap.outageState === 'failed') {
+        const failedRoute = ROUTES_BY_ID.get(snap.outageRouteId) || sel
+        const clearedText = snap.outageClearedPrice
+          ? `Stale price "${snap.outageClearedPrice}" cleared to "—". `
+          : 'Displayed price cleared to "—". '
+        outageSummary.textContent = `Outage active on ${failedRoute.name} (ZIP ${failedRoute.zip}): carrier threw during real shippingLabel(). ${clearedText}Click Retry quote to recover without confusing this transport failure with null ("Unavailable").`
+        outageSummary.className = 'quoteStatus miss'
+      } else if (snap.outageState === 'recovered') {
+        const recRoute = ROUTES_BY_ID.get(snap.outageRouteId) || sel
+        outageSummary.textContent = `Recovered for ${recRoute.name} (ZIP ${recRoute.zip}): Spy logged ${snap.outageFailedCallCount} failed call(s) and ${snap.outageRecoveredCallCount} successful retry call(s). Compare with Remote Island (99950, null → Unavailable) or click Back to normal service.`
+        outageSummary.className = 'quoteStatus match'
+      } else {
+        outageSummary.textContent = 'Click Reproduce outage after quote to make the local carrier throw after a valid price, clear the stale price, and unlock Retry quote.'
+        outageSummary.className = 'quoteStatus predictDetail'
+      }
     }
 
     const inspectEntry = shown || snap.latest
@@ -1101,7 +1493,7 @@ export function connectQuoteDesk({
     if (xrayTypeValue) xrayTypeValue.textContent = inspectEntry ? inspectEntry.typeLabel : '—'
     if (xrayFalsyValue) {
       xrayFalsyValue.textContent = inspectEntry ? inspectEntry.falsyText : '—'
-      xrayFalsyValue.className = inspectEntry?.isFalsyZeroBug ? 'miss' : ''
+      xrayFalsyValue.className = (inspectEntry?.isFalsyZeroBug || inspectEntry?.carrierOutage) ? 'miss' : ''
     }
     if (xrayBranchNote) {
       xrayBranchNote.textContent = inspectEntry
@@ -1118,8 +1510,14 @@ export function connectQuoteDesk({
     }
     if (spySummary) {
       if (snap.spyCallCount === 0) {
-        spySummary.textContent = `Every quote request runs through the live spy. Try Run wrong-destination case to see a matching $5.00 price hide ZIP ${WRONG_DESTINATION_ZIP}.`
+        spySummary.textContent = `Every quote request runs through the live spy. Try Run wrong-destination case or Reproduce outage after quote to inspect actual carrier calls.`
         spySummary.className = 'quoteStatus predictDetail'
+      } else if (snap.latest?.carrierOutage) {
+        spySummary.textContent = `Spy recorded a failed carrier lookup (threw) for ZIP ${snap.latest.observedZip} and cleared the stale price. Click Retry quote to observe recovery.`
+        spySummary.className = 'quoteStatus miss'
+      } else if (snap.outageFailedCallCount > 0 && snap.outageRecoveredCallCount > 0 && snap.outageState === 'recovered') {
+        spySummary.textContent = `Spy recorded ${snap.outageFailedCallCount} failed lookup(s) (threw) and ${snap.outageRecoveredCallCount} successful retry call(s) across ${snap.spyCallCount} total carrier call(s).`
+        spySummary.className = 'quoteStatus match'
       } else if (snap.wrongZipMatchedPriceCount > 0) {
         spySummary.textContent = `Spy alert: ${snap.wrongZipMatchedPriceCount} call(s) sent the wrong ZIP while the displayed price still matched expected! Inspect the Actual ZIP arg column below.`
         spySummary.className = 'quoteStatus miss'
@@ -1133,21 +1531,31 @@ export function connectQuoteDesk({
     }
     if (spyLogRows) {
       if (snap.spyLog.length === 0) {
-        spyLogRows.innerHTML = '<tr><td colspan="6">No carrier calls observed yet. Request a quote above or run the wrong-destination case.</td></tr>'
+        spyLogRows.innerHTML = '<tr><td colspan="6">No carrier calls observed yet. Request a quote above, run the wrong-destination case, or reproduce a carrier outage.</td></tr>'
       } else {
         spyLogRows.innerHTML = [...snap.spyLog].reverse().map(call => {
-          const rowState = call.verdict === 'match' ? 'fixed' : 'mismatch'
+          const rowState = call.verdict === 'match' || call.verdict === 'retry-recovered' ? 'fixed' : 'mismatch'
           const actualZipText = call.called ? esc(call.actualZip) : 'not called'
-          const verdictText = call.verdict === 'wrong-zip-price-match'
-            ? 'Wrong ZIP (price matched!)'
-            : call.verdict === 'wrong-zip'
-              ? 'Wrong ZIP'
-              : call.verdict === 'not-called'
-                ? 'Not called'
-                : call.verdict === 'match'
-                  ? 'ZIP & price match'
-                  : 'ZIP ok · label mismatch'
-          return `<tr data-state="${rowState}"><th>#${call.callSeq}</th><td><code>${esc(call.requestedZip)}</code> (${esc(call.routeName)})</td><td><code>${actualZipText}</code></td><td>${esc(call.providerLabel)} → <code>${esc(call.rawText)}</code></td><td><strong>${esc(call.customerLabel)}</strong> (exp ${esc(call.expectedLabel)})</td><td>${esc(verdictText)}</td></tr>`
+          const providerCell = call.outcome === 'threw'
+            ? `${esc(call.providerLabel)} → <strong class="miss">${esc(call.rawText)}</strong>`
+            : `${esc(call.providerLabel)} → <code>${esc(call.rawText)}</code>`
+          const customerCell = call.outcome === 'threw'
+            ? `<strong>—</strong>${call.clearedStaleLabel ? ` (cleared ${esc(call.clearedStaleLabel)})` : ' (cleared)'}`
+            : `<strong>${esc(call.customerLabel)}</strong> (exp ${esc(call.expectedLabel)})`
+          const verdictText = call.verdict === 'outage'
+            ? 'Transport failure (threw)'
+            : call.verdict === 'retry-recovered'
+              ? 'Retry succeeded'
+              : call.verdict === 'wrong-zip-price-match'
+                ? 'Wrong ZIP (price matched!)'
+                : call.verdict === 'wrong-zip'
+                  ? 'Wrong ZIP'
+                  : call.verdict === 'not-called'
+                    ? 'Not called'
+                    : call.verdict === 'match'
+                      ? (call.rawValue === null ? 'No route (null → Unavailable)' : 'ZIP & price match')
+                      : 'ZIP ok · label mismatch'
+          return `<tr data-state="${rowState}"><th>#${call.callSeq}</th><td><code>${esc(call.requestedZip)}</code> (${esc(call.routeName)})</td><td><code>${actualZipText}</code></td><td>${providerCell}</td><td>${customerCell}</td><td>${esc(verdictText)}</td></tr>`
         }).join('')
       }
     }
@@ -1155,9 +1563,9 @@ export function connectQuoteDesk({
     if (summaryBadge) summaryBadge.textContent = `${snap.checkedCount} / ${QUOTE_ROUTES.length} routes checked`
     if (overallSummary) {
       overallSummary.textContent = snap.summary
-      overallSummary.className = snap.status === 'defect' || snap.status === 'mismatch' || snap.status === 'error' || snap.status === 'wrong-zip' || snap.status === 'wrong-zip-price-match'
+      overallSummary.className = snap.status === 'defect' || snap.status === 'mismatch' || snap.status === 'error' || snap.status === 'outage' || snap.status === 'wrong-zip' || snap.status === 'wrong-zip-price-match'
         ? 'quoteStatus miss'
-        : snap.status === 'verified' || snap.status === 'verified-all'
+        : snap.status === 'verified' || snap.status === 'verified-all' || snap.status === 'retry-recovered'
           ? 'quoteStatus match'
           : 'quoteStatus predictDetail'
     }
@@ -1177,6 +1585,7 @@ export function connectQuoteDesk({
 
     if (diagnosisSubmitted) renderDiagnosis()
     if (spyDiagnosisSubmitted) renderSpyDiagnosis()
+    if (outageDiagnosisSubmitted) renderOutageDiagnosis()
   }
 
   async function loadLiveService() {
@@ -1243,6 +1652,7 @@ export function connectQuoteDesk({
 
   if (providerFixtureBtn) providerFixtureBtn.onclick = () => { if (session) render(session.setProviderMode('fixture')) }
   if (providerStubBtn) providerStubBtn.onclick = () => { if (session) render(session.setProviderMode('stub')) }
+  if (providerOutageBtn) providerOutageBtn.onclick = () => { if (session) render(session.setProviderMode('outage')) }
   stubPresetButtons.forEach((btn, idx) => {
     if (btn) {
       btn.onclick = () => {
@@ -1253,8 +1663,12 @@ export function connectQuoteDesk({
   if (workflowNormalBtn) workflowNormalBtn.onclick = () => { if (session) render(session.setWorkflowMode('normal')) }
   if (workflowWrongZipBtn) workflowWrongZipBtn.onclick = () => { if (session) render(session.setWorkflowMode('wrong-zip')) }
   if (runWrongDestCaseBtn) runWrongDestCaseBtn.onclick = () => { if (session) render(session.runWrongDestinationCase()) }
+  if (runOutageCaseBtn) runOutageCaseBtn.onclick = () => { if (session) render(session.runOutageCase()) }
+  if (retryOutageBtn) retryOutageBtn.onclick = () => { if (session) render(session.retryOutageQuote()) }
+  if (customerRetryBtn) customerRetryBtn.onclick = () => { if (session) render(session.retryOutageQuote()) }
   if (restoreNormalBtn) restoreNormalBtn.onclick = () => { if (session) render(session.restoreNormalService()) }
   if (spyRestoreNormalBtn) spyRestoreNormalBtn.onclick = () => { if (session) render(session.restoreNormalService()) }
+  if (outageRestoreNormalBtn) outageRestoreNormalBtn.onclick = () => { if (session) render(session.restoreNormalService()) }
   if (clearSpyLogBtn) clearSpyLogBtn.onclick = () => { if (session) render(session.clearSpyLog()) }
 
   if (checkSpyDiagnosisBtn) {
@@ -1268,6 +1682,20 @@ export function connectQuoteDesk({
       spyDiagnosisSubmitted = false
       if (spyDiagnosisSelect) spyDiagnosisSelect.value = ''
       renderSpyDiagnosis()
+    }
+  }
+
+  if (checkOutageDiagnosisBtn) {
+    checkOutageDiagnosisBtn.onclick = () => {
+      outageDiagnosisSubmitted = true
+      renderOutageDiagnosis()
+    }
+  }
+  if (resetOutageDiagnosisBtn) {
+    resetOutageDiagnosisBtn.onclick = () => {
+      outageDiagnosisSubmitted = false
+      if (outageDiagnosisSelect) outageDiagnosisSelect.value = ''
+      renderOutageDiagnosis()
     }
   }
 
