@@ -10,7 +10,7 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 
 ## Sprint 2 · Test effectiveness
 
-- [ ] S04 Challenge a real Node test. Independent. In docs/storefront provide a documented Node command that runs the learner test against disposable correct and defective pricing copies. Test that the starter passes both and a boundary assertion fails only on the defective copy. Leave originals unchanged.
+- [x] S04 Challenge a real Node test. Independent. In docs/storefront provide a documented Node command that runs the learner test against disposable correct and defective pricing copies. Test that the starter passes both and a boundary assertion fails only on the defective copy. Leave originals unchanged.
 - [ ] S05 Diagnose misleading failures. Requires S04. Classify a failing control, syntax error, zero tests and timeout separately from a caught defect. Verify each classification with small fixtures.
 - [ ] S06 Explain coverage in Lesson 01. Requires S05. Let the learner interpret their real command results, distinguish missing assertions from valid detection and choose the next case. Test feedback for a surviving defect and an invalid control. Keep terminal results explicitly self-reported.
 
@@ -31,3 +31,5 @@ S02 delivered in 3eb3d80. Storefront and pricing checks 10/10, npm test 7/7 and 
 S03 delivered in 3da4dd0. Storefront and pricing checks 13/13, npm test 7/7 and committed diff check passed. Offline only. Copy the report before leaving the lesson.
 
 Sprint 1 review — All three stories passed. The original overcharge and corrected retest remain distinct in the report. A green starter still cannot tell the learner whether their test protects the boundary. Start Sprint 2 with S04 and demonstrate both the weak starter and an effective regression against the same two implementations.
+
+S04 delivered in dd147f9. Storefront, challenge and pricing checks 21/21, npm test 7/7 and committed diff check passed. The starter passed both copies and missed the defect. The boundary test failed only on the defective copy. Next is S05 diagnostic feedback.
