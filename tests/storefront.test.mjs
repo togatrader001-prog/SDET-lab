@@ -5,9 +5,10 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {BASKETS,parseDollarInput,gradePrediction,gradeAllPredictions,compareReceiptRuns,buildBugReport,storefront,connectStore} from '../src/storefront.js'
+import {BASKETS,CHALLENGE_OUTCOMES,CHALLENGE_ACTIONS,parseDollarInput,gradePrediction,gradeAllPredictions,compareReceiptRuns,buildBugReport,evaluateChallengeSelfReport,storefront,connectStore} from '../src/storefront.js'
 import {savedProgress} from '../src/progress.js'
 import {quote} from '../docs/storefront/pricing.mjs'
+import {runChallenge,DEFAULT_TEST_PATH} from '../docs/storefront/challenge.mjs'
 
 function createElement(tag,doc){
  const attrs=new Map()
@@ -97,6 +98,15 @@ function createHarness({protocol='http:',clip}={}){
  const selectReportBtn=register('selectReport','button')
  const copyReportBtn=register('copyReport','button')
  const clearExplanationBtn=register('clearExplanation','button')
+ const challengeOutcomeEl=register('challengeOutcome','select')
+ const challengeNextCaseEl=register('challengeNextCase','select')
+ const checkChallengeBtn=register('checkChallenge','button')
+ const resetChallengeBtn=register('resetChallenge','button')
+ const challengeFeedbackEl=register('challengeFeedback','div')
+ challengeFeedbackEl.dataset.state='idle'
+ const challengeVerdictEl=register('challengeVerdict','p')
+ const challengeWhyEl=register('challengeWhy','p')
+ const challengeNextEl=register('challengeNext','p')
  const cards=new Map(),inputs=new Map(),notes=new Map()
  const compareRows=new Map(),compareBefore=new Map(),compareAfter=new Map(),compareStatus=new Map()
  for(const b of BASKETS){
@@ -126,6 +136,8 @@ function createHarness({protocol='http:',clip}={}){
   captureBeforeBtn,captureAfterBtn,clearCompareBtn,compareStageEl,compareSummaryEl,
   compareRows,compareBefore,compareAfter,compareStatus,
   reportExplanationEl,reportOutputEl,reportStatusEl,selectReportBtn,copyReportBtn,clearExplanationBtn,
+  challengeOutcomeEl,challengeNextCaseEl,checkChallengeBtn,resetChallengeBtn,
+  challengeFeedbackEl,challengeVerdictEl,challengeWhyEl,challengeNextEl,
   cart,observers
  }
 }
@@ -607,7 +619,8 @@ test('integrated course preserves lesson navigation and synthetic saved progress
     const el=makeNode(tag,id)
     if(id==='shopFrame')el.contentDocument={getElementById:cid=>cid==='bag-panel'?cart:null}
     if(id==='lessonSelect'){
-     el.options=Array.from(course._html.matchAll(/<option[^>]*>([^<]*)<\/option>/g),m=>({textContent:m[1]}))
+     const selectHtml=course._html.match(/<select[^>]*\bid="lessonSelect"[^>]*>([\s\S]*?)<\/select>/i)?.[1]||''
+     el.options=Array.from(selectHtml.matchAll(/<option[^>]*>([^<]*)<\/option>/g),m=>({textContent:m[1]}))
     }
    }
    course._routeSpans=Array.from({length:5},()=>makeNode('span'))
@@ -668,8 +681,11 @@ test('integrated course preserves lesson navigation and synthetic saved progress
   assert.match(course.innerHTML,/id="captureAfter"/)
   assert.match(course.innerHTML,/id="reportExplanation"/)
   assert.match(course.innerHTML,/id="bugReportOutput"/)
+  assert.match(course.innerHTML,/node challenge\.mjs/)
+  assert.match(course.innerHTML,/id="challengeOutcome"/)
+  assert.match(course.innerHTML,/id="challengeNextCase"/)
 
-  // Run S02 capture + S03 bug report + reload inside the integrated course
+  // Run S02 capture + S03 bug report + S06 self-report check + reload inside the integrated course
   cart.dataset.quote=JSON.stringify(quote(5000))
   doc.getElementById('shopFrame').onload()
   doc.getElementById('captureBefore').onclick()
@@ -681,12 +697,21 @@ test('integrated course preserves lesson navigation and synthetic saved progress
   assert.match(reportEl.value,/actual \$55\.00 \(5500 cents\)/)
   assert.match(reportEl.value,/MISSING \(not observed\)/)
   assert.match(reportEl.value,/Synthetic explanation: \$50\.00 charged \$5\.00 shipping\./)
+  const challengeOutcome=doc.getElementById('challengeOutcome')
+  const challengeNextCase=doc.getElementById('challengeNextCase')
+  challengeOutcome.value='not-detected'
+  challengeNextCase.value='add-5000-boundary'
+  doc.getElementById('checkChallenge').onclick()
+  assert.equal(doc.getElementById('challengeFeedback').dataset.state,'aligned')
+  assert.match(doc.getElementById('challengeVerdict').textContent,/self-reported DEFECT NOT CAUGHT/i)
+  assert.match(doc.getElementById('challengeWhy').textContent,/\$10\.00 \(1000 cents\)/)
   doc.getElementById('reloadShop').onclick()
   assert.equal(doc.getElementById('compareBefore5000').textContent,'$55.00 (mismatch)')
-  // Original baseline defect stays preserved in the bug report after reload
+  // Original baseline defect and S06 self-report feedback stay preserved after reload
   assert.match(reportEl.value,/actual \$55\.00 \(5500 cents\)/)
+  assert.equal(doc.getElementById('challengeFeedback').dataset.state,'aligned')
 
-  // Visiting Storefront and using S02/S03 MUST NOT alter saved progress or last lesson
+  // Visiting Storefront and using S02/S03/S06 MUST NOT alter saved progress or last lesson
   const duringStore=savedProgress(fakeStorage,lessonIds)
   assert.deepEqual(duringStore.entries,initialEntries)
 
@@ -714,6 +739,8 @@ test('integrated course preserves lesson navigation and synthetic saved progress
   assert.equal(doc.getElementById('total').textContent,'1 / 5 done')
   assert.ok(doc.getElementById('captureBefore'))
   assert.ok(doc.getElementById('bugReportOutput'))
+  assert.ok(doc.getElementById('challengeOutcome'))
+  assert.ok(doc.getElementById('checkChallenge'))
  }finally{
   hooks.deregister()
   for(const [k,v] of Object.entries(prevGlobals)){
@@ -942,4 +969,260 @@ test('interactive storefront builds selectable plain-text report from real recei
   if(prevNavigator)Object.defineProperty(globalThis,'navigator',prevNavigator)
   else delete globalThis.navigator
  }
+})
+
+test('storefront markup connects node challenge.mjs with accessible self-reported outcome controls and never implies terminal inspection',()=>{
+ const html=storefront(s=>`<pre>${s}</pre>`)
+ assert.match(html,/node --test pricing\.test\.mjs/)
+ assert.match(html,/node challenge\.mjs/)
+ assert.match(html,/href="\.\/storefront\/challenge\.mjs"/)
+ assert.match(html,/href="\.\/storefront\/README\.md"/)
+ assert.match(html,/href="\.\/storefront\/index\.html"/)
+ assert.match(html,/href="#lesson-1-2"/)
+ assert.match(html,/href="#lesson-1-3"/)
+
+ const sectionMatch=html.match(/<section class="challengePanel"[\s\S]*?<\/section>/)
+ assert.ok(sectionMatch,'expected challengePanel section in storefront markup')
+ const panel=sectionMatch[0]
+ assert.match(panel,/aria-labelledby="challengeHeading"/)
+ assert.match(panel,/id="challengeHeading"/)
+ assert.match(panel,/Self-reported from your terminal · site cannot inspect terminal/i)
+ assert.match(panel,/id="challengeHint"/)
+ assert.match(panel,/<label for="challengeOutcome">/)
+ assert.match(panel,/<select id="challengeOutcome"[^>]*aria-describedby="challengeHint"/)
+ assert.match(panel,/<label for="challengeNextCase">/)
+ assert.match(panel,/<select id="challengeNextCase"[^>]*aria-describedby="challengeHint"/)
+ assert.match(panel,/id="checkChallenge"[^>]*type="button"|type="button"[^>]*id="checkChallenge"/)
+ assert.match(panel,/id="resetChallenge"[^>]*type="button"|type="button"[^>]*id="resetChallenge"/)
+ assert.match(panel,/id="challengeFeedback"[^>]*role="status"[^>]*aria-live="polite"/)
+ assert.match(panel,/id="challengeVerdict"/)
+ assert.match(panel,/id="challengeWhy"/)
+ assert.match(panel,/id="challengeNext"/)
+
+ for(const outcome of CHALLENGE_OUTCOMES){
+  assert.match(panel,new RegExp(`<option value="${outcome.id}">`))
+ }
+ for(const action of CHALLENGE_ACTIONS){
+  assert.match(panel,new RegExp(`<option value="${action.id}">`))
+ }
+
+ // Local self-reported panel only: no form submission and no simulated terminal
+ assert.doesNotMatch(panel,/<form\b/i)
+ assert.doesNotMatch(panel,/\baction=/i)
+ assert.doesNotMatch(panel,/type="submit"/i)
+})
+
+test('evaluateChallengeSelfReport matches real node challenge.mjs outcomes for missed defect, valid detection, invalid control, and S05 diagnostics',()=>{
+ // Verify intentional starter defect remains untouched
+ assert.equal(quote(5000).total,5500)
+
+ // 1. Real starter test -> missed defect (DEFECT NOT CAUGHT)
+ const starterCli=runChallenge({testFilePath:DEFAULT_TEST_PATH})
+ assert.equal(starterCli.outcome,'not-detected')
+ assert.equal(starterCli.summary,'DEFECT NOT CAUGHT')
+
+ const missedDistractor=evaluateChallengeSelfReport(starterCli.outcome,'add-another-below')
+ assert.equal(missedDistractor.status,'misaligned')
+ assert.equal(missedDistractor.isAligned,false)
+ assert.equal(missedDistractor.isValidDetection,false)
+ assert.equal(missedDistractor.selfReported,true)
+ assert.match(missedDistractor.verdict,/self-reported DEFECT NOT CAUGHT/i)
+ assert.match(missedDistractor.explanation,/green starter.*\$10\.00 \(1000 cents\)/i)
+ assert.match(missedDistractor.nextStep,/\$25\.00.*both stay green.*5000 cents/i)
+
+ const missedPremature=evaluateChallengeSelfReport(starterCli.outcome,'keep-regression-verify-fix')
+ assert.equal(missedPremature.status,'misaligned')
+ assert.equal(missedPremature.isValidDetection,false)
+ assert.match(missedPremature.nextStep,/Do not treat a suite that passed on the defective copy/i)
+
+ const missedAligned=evaluateChallengeSelfReport(starterCli.outcome,'add-5000-boundary')
+ assert.equal(missedAligned.status,'aligned')
+ assert.equal(missedAligned.isAligned,true)
+ assert.equal(missedAligned.isValidDetection,false)
+ assert.equal(missedAligned.summary,starterCli.summary)
+ assert.match(missedAligned.nextStep,/5000 cents.*shipping 0.*total 5000/i)
+
+ // 2. Real disposable fixtures for valid detection, invalid control, and S05 diagnostics
+ const tempDir=mkdtempSync(join(tmpdir(),'sdet-s06-fixtures-'))
+ try{
+  const fixtures=[
+   {
+    name:'valid-detection.test.mjs',
+    source:`import test from 'node:test';
+import assert from 'node:assert/strict';
+import { quote } from './pricing.mjs';
+test('boundary 4999/5000/5001', () => {
+  assert.equal(quote(4999).total, 5499);
+  assert.equal(quote(5000).total, 5000);
+  assert.equal(quote(5001).total, 5001);
+});\n`,
+    expectedOutcome:'detected',
+    expectedAction:'keep-regression-verify-fix',
+    wrongAction:'add-5000-boundary',
+    validDetection:true
+   },
+   {
+    name:'invalid-control.test.mjs',
+    source:`import test from 'node:test';
+import assert from 'node:assert/strict';
+import { quote } from './pricing.mjs';
+test('expects buggy $55 total', () => {
+  assert.equal(quote(5000).total, 5500);
+});\n`,
+    expectedOutcome:'control-failed',
+    expectedAction:'fix-control-expectation',
+    wrongAction:'keep-regression-verify-fix',
+    validDetection:false
+   },
+   {
+    name:'syntax-error.test.mjs',
+    source:`import { quote } from './pricing.mjs';\ntest('broken', () => { const x = ; });\n`,
+    expectedOutcome:'syntax-error',
+    expectedAction:'fix-syntax-or-import',
+    wrongAction:'keep-regression-verify-fix',
+    validDetection:false
+   },
+   {
+    name:'zero-tests.test.mjs',
+    source:`import test from 'node:test';\ntest.skip('skipped boundary', () => {});\n`,
+    expectedOutcome:'zero-tests',
+    expectedAction:'activate-test-case',
+    wrongAction:'keep-regression-verify-fix',
+    validDetection:false
+   },
+   {
+    name:'timeout.test.mjs',
+    source:`import test from 'node:test';\ntest('hangs', { timeout: 60 }, () => new Promise(() => {}));\n`,
+    expectedOutcome:'timeout',
+    expectedAction:'fix-timeout-hang',
+    wrongAction:'keep-regression-verify-fix',
+    validDetection:false
+   },
+   {
+    name:'runtime-error.test.mjs',
+    source:`import test from 'node:test';\ntest('crashes', () => { throw new ReferenceError('missingVar is not defined'); });\n`,
+    expectedOutcome:'runtime-error',
+    expectedAction:'fix-runtime-error',
+    wrongAction:'keep-regression-verify-fix',
+    validDetection:false
+   }
+  ]
+
+  for(const fx of fixtures){
+   const filePath=join(tempDir,fx.name)
+   writeFileSync(filePath,fx.source,'utf8')
+   const cli=runChallenge({testFilePath:filePath,timeoutMs:1500})
+   assert.equal(cli.outcome,fx.expectedOutcome,`expected CLI outcome ${fx.expectedOutcome} for ${fx.name}`)
+
+   const aligned=evaluateChallengeSelfReport(cli.outcome,fx.expectedAction)
+   assert.equal(aligned.status,'aligned')
+   assert.equal(aligned.isAligned,true)
+   assert.equal(aligned.isValidDetection,fx.validDetection)
+   assert.equal(aligned.summary,cli.summary)
+   assert.equal(aligned.selfReported,true)
+
+   const misaligned=evaluateChallengeSelfReport(cli.outcome,fx.wrongAction)
+   assert.equal(misaligned.status,'misaligned')
+   assert.equal(misaligned.isAligned,false)
+   assert.equal(misaligned.isValidDetection,fx.validDetection)
+  }
+
+  // Specific assertions for invalid control and valid detection feedback text
+  const invalidCtrlWrong=evaluateChallengeSelfReport('control-failed','keep-regression-verify-fix')
+  assert.match(invalidCtrlWrong.explanation,/Invalid control — not proof of detection/i)
+  assert.match(invalidCtrlWrong.nextStep,/correct control.*fix the failing assertion/i)
+
+  const validDetRight=evaluateChallengeSelfReport('detected','keep-regression-verify-fix')
+  assert.equal(validDetRight.uiState,'aligned-detected')
+  assert.match(validDetRight.verdict,/Valid detection confirmed.*self-reported DEFECT CAUGHT/i)
+  assert.match(validDetRight.explanation,/correct pricing copy \(control\) passed.*defective copy failed/i)
+  assert.match(validDetRight.nextStep,/change > to >= in docs\/storefront\/pricing\.mjs/i)
+ }finally{
+  rmSync(tempDir,{recursive:true,force:true})
+ }
+
+ // 3. Missing inputs never pretend to inspect the terminal
+ const noOutcome=evaluateChallengeSelfReport('','')
+ assert.equal(noOutcome.status,'missing-outcome')
+ assert.equal(noOutcome.uiState,'invalid')
+ assert.match(noOutcome.explanation,/cannot inspect your terminal/i)
+
+ const noAction=evaluateChallengeSelfReport('control-failed','')
+ assert.equal(noAction.status,'missing-action')
+ assert.equal(noAction.uiState,'invalid')
+ assert.match(noAction.explanation,/Invalid control/i)
+})
+
+test('interactive storefront challenge panel validates selections, explains missed defect, invalid control, and valid detection, survives reload, and resets cleanly',()=>{
+ const h=createHarness()
+
+ // 1. Blank submission flags outcome select and focuses it
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeOutcomeEl.getAttribute('aria-invalid'),'true')
+ assert.equal(h.doc.activeElement,h.challengeOutcomeEl)
+ assert.equal(h.challengeFeedbackEl.dataset.state,'invalid')
+ assert.match(h.challengeWhyEl.textContent,/cannot inspect your terminal/i)
+
+ // 2. Outcome chosen without next action explains outcome and flags next-case select
+ h.challengeOutcomeEl.value='not-detected'
+ h.challengeOutcomeEl.onchange()
+ assert.equal(h.challengeOutcomeEl.hasAttribute('aria-invalid'),false)
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeNextCaseEl.getAttribute('aria-invalid'),'true')
+ assert.equal(h.doc.activeElement,h.challengeNextCaseEl)
+ assert.match(h.challengeWhyEl.textContent,/green starter/i)
+
+ // 3. Missed defect + weak $25.00 distractor -> misaligned feedback
+ h.challengeNextCaseEl.value='add-another-below'
+ h.challengeNextCaseEl.onchange()
+ assert.equal(h.challengeNextCaseEl.hasAttribute('aria-invalid'),false)
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeFeedbackEl.dataset.state,'misaligned')
+ assert.equal(h.challengeVerdictEl.className,'predictMismatch')
+ assert.match(h.challengeNextEl.textContent,/\$25\.00.*both stay green/i)
+
+ // 4. Switching to $50.00 boundary assertion -> aligned feedback
+ h.challengeNextCaseEl.value='add-5000-boundary'
+ h.challengeNextCaseEl.onchange()
+ assert.match(h.challengeVerdictEl.textContent,/Selection changed/i)
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeFeedbackEl.dataset.state,'aligned')
+ assert.equal(h.challengeVerdictEl.className,'match')
+ assert.match(h.challengeNextEl.textContent,/5000 cents/i)
+
+ // 5. Reloading the store keeps the self-reported challenge state while preserving S01-S03
+ h.reloadShop.onclick()
+ assert.equal(h.challengeOutcomeEl.value,'not-detected')
+ assert.equal(h.challengeNextCaseEl.value,'add-5000-boundary')
+ assert.equal(h.challengeFeedbackEl.dataset.state,'aligned')
+
+ // 6. Invalid control -> misaligned on premature fix, aligned on fixing control expectation
+ h.challengeOutcomeEl.value='control-failed'
+ h.challengeNextCaseEl.value='keep-regression-verify-fix'
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeFeedbackEl.dataset.state,'misaligned')
+ assert.match(h.challengeWhyEl.textContent,/Invalid control/i)
+ h.challengeNextCaseEl.value='fix-control-expectation'
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeFeedbackEl.dataset.state,'aligned')
+ assert.match(h.challengeNextEl.textContent,/make the correct control pass first/i)
+
+ // 7. Valid detection -> aligned-detected state
+ h.challengeOutcomeEl.value='detected'
+ h.challengeNextCaseEl.value='keep-regression-verify-fix'
+ h.checkChallengeBtn.onclick()
+ assert.equal(h.challengeFeedbackEl.dataset.state,'aligned-detected')
+ assert.equal(h.challengeVerdictEl.className,'match')
+ assert.match(h.challengeVerdictEl.textContent,/Valid detection confirmed/i)
+
+ // 8. Reset clears selects, aria-invalid, and feedback
+ h.resetChallengeBtn.onclick()
+ assert.equal(h.challengeOutcomeEl.value,'')
+ assert.equal(h.challengeNextCaseEl.value,'')
+ assert.equal(h.challengeOutcomeEl.hasAttribute('aria-invalid'),false)
+ assert.equal(h.challengeNextCaseEl.hasAttribute('aria-invalid'),false)
+ assert.equal(h.challengeFeedbackEl.dataset.state,'idle')
+ assert.match(h.challengeVerdictEl.textContent,/Challenge interpretation cleared/i)
+ assert.equal(h.challengeWhyEl.textContent,'')
+ assert.equal(h.challengeNextEl.textContent,'')
 })

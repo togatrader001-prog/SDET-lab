@@ -529,6 +529,247 @@ export function buildBugReport({
  }
 }
 
+export const CHALLENGE_OUTCOMES=Object.freeze([
+ Object.freeze({
+  id:'not-detected',
+  summary:'DEFECT NOT CAUGHT',
+  exitCode:1,
+  category:'missed-defect',
+  label:'DEFECT NOT CAUGHT (exit 1) — both copies passed',
+  recommendedAction:'add-5000-boundary',
+  explanation:'Both disposable copies passed ([1/2] correct and [2/2] defective). A green starter such as $10.00 (1000 cents) misses the defect because > and >= agree on every subtotal except exactly $50.00 (5000 cents).',
+  alignedVerdict:'Good next case for self-reported DEFECT NOT CAUGHT (exit 1): test the $50.00 (5000 cents) boundary.',
+  alignedNext:'Add a boundary assertion at 5000 cents expecting shipping 0 and total 5000 (with 4999 and 5001 controls), then rerun node challenge.mjs in your terminal to confirm DEFECT CAUGHT (exit 0).',
+  recommendedSummary:'add a $50.00 (5000 cents) boundary assertion expecting shipping 0 and total 5000 (with 4999 and 5001 controls), then rerun node challenge.mjs.'
+ }),
+ Object.freeze({
+  id:'detected',
+  summary:'DEFECT CAUGHT',
+  exitCode:0,
+  category:'valid-detection',
+  label:'DEFECT CAUGHT (exit 0) — control passed, defective copy failed an assertion',
+  recommendedAction:'keep-regression-verify-fix',
+  explanation:'Valid detection: [1/2] the correct pricing copy (control) passed and only [2/2] the defective copy failed a clean assertion. That proves your test detects the $50.00 boundary defect instead of passing trivially or crashing.',
+  alignedVerdict:'Valid detection confirmed (self-reported DEFECT CAUGHT, exit 0) — ready to fix and verify.',
+  alignedNext:'Keep these boundary checks (4999, 5000, and 5001 cents) as your regression suite, change > to >= in docs/storefront/pricing.mjs, rerun node --test pricing.test.mjs, then reload the store above to confirm $55.00 becomes $50.00.',
+  recommendedSummary:'keep these boundary checks as your regression suite, fix pricing.mjs (> to >=), rerun node --test pricing.test.mjs, and reload the store to confirm $55.00 becomes $50.00.'
+ }),
+ Object.freeze({
+  id:'control-failed',
+  summary:'CONTROL FAILED — NOT PROOF OF DETECTION',
+  exitCode:1,
+  category:'invalid-control',
+  label:'CONTROL FAILED (exit 1) — correct control failed an assertion',
+  recommendedAction:'fix-control-expectation',
+  explanation:'Invalid control — not proof of detection. [1/2] the correct pricing copy failed an assertion, which happens when a test expects the buggy $55.00 total or uses the wrong expected fee for the $50.00 rule.',
+  alignedVerdict:'Good next action for self-reported CONTROL FAILED (exit 1): fix the control assertion first.',
+  alignedNext:'Check the failed assertion(s) under [1/2] against the $50.00 rule (>= 5000 cents pays 0 shipping; smaller non-empty orders pay 500 cents), make the correct control pass first, then rerun node challenge.mjs.',
+  recommendedSummary:'fix the failing assertion under [1/2] against the $50.00 rule so the correct control passes first, then rerun node challenge.mjs.'
+ }),
+ Object.freeze({
+  id:'syntax-error',
+  summary:'SYNTAX ERROR — NOT PROOF OF DETECTION',
+  exitCode:1,
+  category:'misleading-failure',
+  label:'SYNTAX ERROR (exit 1) — Node could not parse or link test file',
+  recommendedAction:'fix-syntax-or-import',
+  explanation:'Not proof of detection: Node could not parse or link pricing.test.mjs (syntax error or missing named export) before any pricing assertion ran.',
+  alignedVerdict:'Good next action for self-reported SYNTAX ERROR (exit 1): fix the parse or export error first.',
+  alignedNext:'Fix the syntax or import error shown in Details, verify node --test pricing.test.mjs loads cleanly in your terminal, then rerun node challenge.mjs.',
+  recommendedSummary:'fix the syntax or export error shown in Details, verify node --test pricing.test.mjs loads cleanly, then rerun node challenge.mjs.'
+ }),
+ Object.freeze({
+  id:'zero-tests',
+  summary:'ZERO TESTS EXECUTED — NOT PROOF OF DETECTION',
+  exitCode:1,
+  category:'misleading-failure',
+  label:'ZERO TESTS EXECUTED (exit 1) — 0 active tests ran',
+  recommendedAction:'activate-test-case',
+  explanation:'Not proof of detection: zero active node:test tests executed (empty file, missing test(), or every test skipped/todo), so nothing verified the pricing rule.',
+  alignedVerdict:'Good next action for self-reported ZERO TESTS EXECUTED (exit 1): run an active boundary test.',
+  alignedNext:'Remove .skip or .todo (or add an active test() asserting shipping 0 and total 5000 at 5000 cents), then rerun node challenge.mjs.',
+  recommendedSummary:'add an active test() (remove .skip or .todo) asserting free shipping at $50.00 (5000 cents), then rerun node challenge.mjs.'
+ }),
+ Object.freeze({
+  id:'timeout',
+  summary:'TIMED OUT — NOT PROOF OF DETECTION',
+  exitCode:1,
+  category:'misleading-failure',
+  label:'TIMED OUT (exit 1) — run exceeded timeout or hung',
+  recommendedAction:'fix-timeout-hang',
+  explanation:'Not proof of detection: a run exceeded --timeout (default 5000 ms) or hit a per-test timeout (including mixed assertion + timeout runs), so it cannot count as clean detection.',
+  alignedVerdict:'Good next action for self-reported TIMED OUT (exit 1): resolve the hang before re-challenging.',
+  alignedNext:'Fix the infinite loop, unclosed handle, or unresolved promise shown in Details (or raise --timeout if needed), confirm node --test pricing.test.mjs finishes quickly, then rerun node challenge.mjs.',
+  recommendedSummary:'remove the hang or unresolved promise (or raise --timeout if needed), verify node --test finishes quickly, then rerun node challenge.mjs.'
+ }),
+ Object.freeze({
+  id:'runtime-error',
+  summary:'RUNTIME ERROR — NOT PROOF OF DETECTION',
+  exitCode:1,
+  category:'misleading-failure',
+  label:'RUNTIME ERROR (exit 1) — non-assertion crash, bad import, or mixed error',
+  recommendedAction:'fix-runtime-error',
+  explanation:'Not proof of detection: a non-assertion crash, bad import, hook failure, or mixed error alongside an assertion interrupted the run. Crashes and mixed errors never earn detection.',
+  alignedVerdict:'Good next action for self-reported RUNTIME ERROR (exit 1): fix the crash before re-challenging.',
+  alignedNext:'Fix the non-assertion error shown in Details (undefined name, wrong import path, or hook failure), confirm node --test pricing.test.mjs runs without crashes, then rerun node challenge.mjs.',
+  recommendedSummary:'fix the runtime error, bad import, or hook failure shown in Details so only real assertions fail, then rerun node challenge.mjs.'
+ })
+])
+
+export const CHALLENGE_ACTIONS=Object.freeze([
+ Object.freeze({
+  id:'add-5000-boundary',
+  label:'Add a $50.00 (5000 cents) assertion expecting shipping 0, total 5000 (with 4999 and 5001 controls)'
+ }),
+ Object.freeze({
+  id:'add-another-below',
+  label:'Add another below-threshold test like $25.00 (2500 cents)'
+ }),
+ Object.freeze({
+  id:'fix-control-expectation',
+  label:'Fix the failing assertion against the $50.00 rule so [1/2] correct control passes first'
+ }),
+ Object.freeze({
+  id:'fix-syntax-or-import',
+  label:'Fix the syntax or export error in Details and verify node --test pricing.test.mjs loads'
+ }),
+ Object.freeze({
+  id:'activate-test-case',
+  label:'Add an active test() (remove .skip or .todo) asserting free shipping at $50.00 (5000 cents)'
+ }),
+ Object.freeze({
+  id:'fix-timeout-hang',
+  label:'Remove the hang or unresolved promise (or raise --timeout) so node --test finishes quickly'
+ }),
+ Object.freeze({
+  id:'fix-runtime-error',
+  label:'Fix the runtime error, bad import, or hook failure in Details so only real assertions fail'
+ }),
+ Object.freeze({
+  id:'keep-regression-verify-fix',
+  label:'Keep these boundary checks as your regression suite, fix pricing.mjs (> to >=), and verify the store receipt'
+ })
+])
+
+const challengeOutcomeById=new Map(CHALLENGE_OUTCOMES.map(o=>[o.id,o]))
+const challengeActionById=new Map(CHALLENGE_ACTIONS.map(a=>[a.id,a]))
+
+function explainMisalignedAction(outcome,action){
+ if(outcome.id==='not-detected'){
+  if(action.id==='add-another-below'){
+   return 'Another below-threshold check like $25.00 (2500 cents) charges $5.00 shipping in both copies, so both stay green and the $50.00 defect still survives. Next useful case: '+outcome.recommendedSummary
+  }
+  if(action.id==='keep-regression-verify-fix'){
+   return 'Do not treat a suite that passed on the defective copy as regression coverage — it cannot catch the $50.00 bug if it returns. Next useful case: '+outcome.recommendedSummary
+  }
+  return 'Your suite already ran cleanly without a control or runner crash, but it missed the $50.00 boundary. Next useful case: '+outcome.recommendedSummary
+ }
+ if(outcome.id==='detected'){
+  if(action.id==='add-5000-boundary'){
+   return 'Keeping 4999, 5000, and 5001 covered is right, and since you already self-reported DEFECT CAUGHT (exit 0), you do not need to stop here. Next useful action: '+outcome.recommendedSummary
+  }
+  return 'Your terminal run already achieved valid detection (exit 0), so no control or runner repair is needed. Next useful action: '+outcome.recommendedSummary
+ }
+ if(outcome.id==='control-failed'){
+  if(action.id==='keep-regression-verify-fix'){
+   return 'A test that fails on [1/2] the correct control cannot count as a valid regression suite — it rejects valid behavior or locks in the buggy $55.00 total. Next useful action: '+outcome.recommendedSummary
+  }
+  if(action.id==='add-5000-boundary'||action.id==='add-another-below'){
+   return 'Adding more cases will not make the run valid while an existing assertion still fails on [1/2] the correct control. Next useful action: '+outcome.recommendedSummary
+  }
+  return 'This failure came from an assertion mismatch on [1/2] the correct control rather than a syntax, zero-test, timeout, or runtime error. Next useful action: '+outcome.recommendedSummary
+ }
+ if(action.id==='keep-regression-verify-fix'){
+  return 'A misleading failure ('+outcome.summary+') never counts as defect detection, so do not move on to the fix yet. Next useful action: '+outcome.recommendedSummary
+ }
+ return 'That action targets a different challenge outcome than self-reported '+outcome.summary+'. Next useful action: '+outcome.recommendedSummary
+}
+
+export function evaluateChallengeSelfReport(outcomeId='',actionId=''){
+ const outcome=challengeOutcomeById.get(outcomeId)||null
+ const action=challengeActionById.get(actionId)||null
+ if(!outcome){
+  return {
+   status:'missing-outcome',
+   uiState:'invalid',
+   outcomeId:null,
+   actionId:action?action.id:null,
+   summary:null,
+   exitCode:null,
+   category:null,
+   isValidDetection:false,
+   isAligned:false,
+   recommendedActionId:null,
+   selfReported:true,
+   verdict:'Select the self-reported Summary line from running node challenge.mjs in your terminal.',
+   explanation:'This page cannot inspect your terminal. Run node challenge.mjs in docs/storefront first, then report the Summary line it printed.',
+   nextStep:'With the untouched $10.00 starter test, expect DEFECT NOT CAUGHT (exit 1) because both copies pass.'
+  }
+ }
+ if(!action){
+  return {
+   status:'missing-action',
+   uiState:'invalid',
+   outcomeId:outcome.id,
+   actionId:null,
+   summary:outcome.summary,
+   exitCode:outcome.exitCode,
+   category:outcome.category,
+   isValidDetection:outcome.id==='detected',
+   isAligned:false,
+   recommendedActionId:outcome.recommendedAction,
+   selfReported:true,
+   verdict:'Self-reported outcome: '+outcome.summary+' (exit '+outcome.exitCode+') — choose your next test case or action.',
+   explanation:outcome.explanation,
+   nextStep:'Pick the next useful test case or action above, then click Check interpretation.'
+  }
+ }
+ const isAligned=action.id===outcome.recommendedAction
+ if(isAligned){
+  return {
+   status:'aligned',
+   uiState:outcome.id==='detected'?'aligned-detected':'aligned',
+   outcomeId:outcome.id,
+   actionId:action.id,
+   summary:outcome.summary,
+   exitCode:outcome.exitCode,
+   category:outcome.category,
+   isValidDetection:outcome.id==='detected',
+   isAligned:true,
+   recommendedActionId:outcome.recommendedAction,
+   selfReported:true,
+   verdict:outcome.alignedVerdict,
+   explanation:outcome.explanation,
+   nextStep:outcome.alignedNext
+  }
+ }
+ const shortReason=outcome.id==='not-detected'&&action.id==='add-another-below'
+  ?'$25.00 still lets the boundary defect survive.'
+  :outcome.id==='not-detected'
+   ?'a green starter still misses the $50.00 defect.'
+   :outcome.id==='control-failed'
+    ?'an invalid control cannot prove detection.'
+    :outcome.id==='detected'
+     ?'valid detection is already proven.'
+     :'fix the misleading failure before trusting detection.'
+ return {
+  status:'misaligned',
+  uiState:'misaligned',
+  outcomeId:outcome.id,
+  actionId:action.id,
+  summary:outcome.summary,
+  exitCode:outcome.exitCode,
+  category:outcome.category,
+  isValidDetection:outcome.id==='detected',
+  isAligned:false,
+  recommendedActionId:outcome.recommendedAction,
+  selfReported:true,
+  verdict:'Recheck your next step for self-reported '+outcome.summary+' (exit '+outcome.exitCode+'): '+shortReason,
+  explanation:outcome.explanation,
+  nextStep:explainMisalignedAction(outcome,action)
+ }
+}
+
 export function storefront(code){
  return `<article class="storeLesson">
  <div class="between"><h2>1. Reproduce the complaint</h2><a href="./storefront/index.html" target="_blank" rel="noopener">Full store ↗</a></div>
@@ -606,14 +847,48 @@ export function storefront(code){
  <div class="storeSteps">
  <div><h2>2. Test the same code</h2>
  <p>Open <b>docs/storefront</b> in VS Code. The cart in <a href="./storefront/ui.mjs" target="_blank" rel="noopener">ui.mjs</a> and the <a href="./storefront/pricing.test.mjs" target="_blank" rel="noopener">Node test</a> both import <a href="./storefront/pricing.mjs" target="_blank" rel="noopener">pricing.mjs</a>.</p>
- <p>Run this in that folder’s terminal. The site cannot see the terminal output.</p>
+ <p>Run these in that folder’s terminal. The site cannot inspect your terminal output.</p>
  ${code('node --test pricing.test.mjs',true)}
- <p>Why can the $10 starter pass? Add checks for 4999, 5000 and 5001 cents. Rerun before changing the pricing rule.</p></div>
+ <p>Then challenge your test against disposable correct and defective copies using <a href="./storefront/challenge.mjs" target="_blank" rel="noopener">challenge.mjs</a> (your original files stay untouched; see <a href="./storefront/README.md" target="_blank" rel="noopener">README.md</a> for every outcome):</p>
+ ${code('node challenge.mjs',true)}
+ <p>Why can the $10 starter pass both copies? Add checks for 4999, 5000 and 5001 cents, then rerun <b>node challenge.mjs</b> before changing the pricing rule.</p></div>
  <div><h2>3. Verify the receipt</h2>
  <p>Use the failing assertion to find the extra fee. Edit the comparison in <b>pricing.mjs</b>, save and run the same command again. Reload the store above, repeat the three baskets and capture after-fix receipts to confirm $55.00 becomes $50.00 while both controls stay unchanged.</p>
  <details><summary>Need a hint?</summary><p>Compare the fee with the total. Which input distinguishes a strict cutoff from an inclusive one? Open <b>solution.md</b> in the same folder for the worked test.</p></details>
  <p>What does the real receipt show that a unit test of the pricing function cannot?</p></div>
  </div>
+ <section class="challengePanel" aria-labelledby="challengeHeading">
+  <div class="between">
+   <h3 id="challengeHeading">Interpret your challenge output</h3>
+   <span class="predictRule">Self-reported from your terminal · site cannot inspect terminal</span>
+  </div>
+  <p id="challengeHint" class="predictDetail">After running <code>node challenge.mjs</code> in your local <code>docs/storefront</code> terminal, select the Summary line it printed and choose your next useful case or action.</p>
+  <div class="challengeGrid">
+   <div class="challengeField">
+    <label for="challengeOutcome">Self-reported Summary from <code>node challenge.mjs</code></label>
+    <select id="challengeOutcome" name="challengeOutcome" aria-describedby="challengeHint">
+     <option value="">Select the Summary line from your terminal</option>${CHALLENGE_OUTCOMES.map(o=>`
+     <option value="${o.id}">${o.label}</option>`).join('')}
+    </select>
+   </div>
+   <div class="challengeField">
+    <label for="challengeNextCase">Next useful test case or action</label>
+    <select id="challengeNextCase" name="challengeNextCase" aria-describedby="challengeHint">
+     <option value="">Choose your next test case or action</option>${CHALLENGE_ACTIONS.map(a=>`
+     <option value="${a.id}">${a.label}</option>`).join('')}
+    </select>
+   </div>
+  </div>
+  <div class="challengeActions">
+   <button type="button" id="checkChallenge">Check interpretation</button>
+   <button type="button" id="resetChallenge">Clear check</button>
+  </div>
+  <div id="challengeFeedback" class="challengeFeedback" data-state="idle" role="status" aria-live="polite">
+   <p id="challengeVerdict" class="predictDetail">Select the self-reported Summary line from your terminal and choose your next case or action to check your interpretation.</p>
+   <p id="challengeWhy" class="predictDetail"></p>
+   <p id="challengeNext" class="predictDetail"></p>
+  </div>
+ </section>
  <footer><a href="#lesson-1-2">← Practice</a><a href="#lesson-1-3">Review →</a></footer>
  </article>`
 }
@@ -636,9 +911,18 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
  const selectReportBtn=doc.getElementById('selectReport')
  const copyReportBtn=doc.getElementById('copyReport')
  const clearExplanationBtn=doc.getElementById('clearExplanation')
+ const challengeOutcomeEl=doc.getElementById('challengeOutcome')
+ const challengeNextCaseEl=doc.getElementById('challengeNextCase')
+ const checkChallengeBtn=doc.getElementById('checkChallenge')
+ const resetChallengeBtn=doc.getElementById('resetChallenge')
+ const challengeFeedbackEl=doc.getElementById('challengeFeedback')
+ const challengeVerdictEl=doc.getElementById('challengeVerdict')
+ const challengeWhyEl=doc.getElementById('challengeWhy')
+ const challengeNextEl=doc.getElementById('challengeNext')
  const promises=new Map(BASKETS.map(b=>[b.subtotal,b.promised]))
  const observed=new Map()
  let checked=false
+ let challengeChecked=false
  let loadGeneration=0
  let beforeCapture=null
  let afterCapture=null
@@ -948,6 +1232,93 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   clearExplanationBtn.onclick=()=>{
    if(reportExplanationEl)reportExplanationEl.value=''
    renderBugReport({notice:'Explanation cleared. Draft updated locally.',noticeClass:'predictDetail'})
+  }
+ }
+
+ function renderChallenge({focusInvalid=false}={}){
+  const evaluation=evaluateChallengeSelfReport(
+   challengeOutcomeEl?challengeOutcomeEl.value:'',
+   challengeNextCaseEl?challengeNextCaseEl.value:''
+  )
+  if(challengeOutcomeEl){
+   if(evaluation.status==='missing-outcome')challengeOutcomeEl.setAttribute('aria-invalid','true')
+   else challengeOutcomeEl.removeAttribute('aria-invalid')
+  }
+  if(challengeNextCaseEl){
+   if(evaluation.status==='missing-action')challengeNextCaseEl.setAttribute('aria-invalid','true')
+   else challengeNextCaseEl.removeAttribute('aria-invalid')
+  }
+  if(challengeFeedbackEl)challengeFeedbackEl.dataset.state=evaluation.uiState
+  if(challengeVerdictEl){
+   challengeVerdictEl.textContent=evaluation.verdict
+   challengeVerdictEl.className=evaluation.uiState==='aligned-detected'
+    ?'match'
+    :evaluation.uiState==='aligned'
+     ?'match'
+     :evaluation.uiState==='misaligned'
+      ?'predictMismatch'
+      :'predictError'
+  }
+  if(challengeWhyEl){
+   challengeWhyEl.textContent=evaluation.explanation
+   challengeWhyEl.className='predictDetail'
+  }
+  if(challengeNextEl){
+   challengeNextEl.textContent=evaluation.nextStep
+   challengeNextEl.className=evaluation.uiState==='misaligned'?'predictMismatch':'predictDetail'
+  }
+  if(focusInvalid){
+   const invalidTarget=evaluation.status==='missing-outcome'
+    ?challengeOutcomeEl
+    :evaluation.status==='missing-action'
+     ?challengeNextCaseEl
+     :null
+   if(invalidTarget&&typeof invalidTarget.focus==='function')invalidTarget.focus()
+  }
+  return evaluation
+ }
+
+ if(checkChallengeBtn){
+  checkChallengeBtn.onclick=()=>{
+   challengeChecked=true
+   renderChallenge({focusInvalid:true})
+  }
+ }
+
+ for(const selectEl of [challengeOutcomeEl,challengeNextCaseEl]){
+  if(!selectEl)continue
+  selectEl.onchange=()=>{
+   selectEl.removeAttribute('aria-invalid')
+   if(!challengeChecked)return
+   challengeChecked=false
+   if(challengeFeedbackEl)challengeFeedbackEl.dataset.state='idle'
+   if(challengeVerdictEl){
+    challengeVerdictEl.textContent='Selection changed — click Check interpretation to update feedback.'
+    challengeVerdictEl.className='predictDetail'
+   }
+   if(challengeWhyEl)challengeWhyEl.textContent=''
+   if(challengeNextEl)challengeNextEl.textContent=''
+  }
+ }
+
+ if(resetChallengeBtn){
+  resetChallengeBtn.onclick=()=>{
+   challengeChecked=false
+   if(challengeOutcomeEl){
+    challengeOutcomeEl.value=''
+    challengeOutcomeEl.removeAttribute('aria-invalid')
+   }
+   if(challengeNextCaseEl){
+    challengeNextCaseEl.value=''
+    challengeNextCaseEl.removeAttribute('aria-invalid')
+   }
+   if(challengeFeedbackEl)challengeFeedbackEl.dataset.state='idle'
+   if(challengeVerdictEl){
+    challengeVerdictEl.textContent='Challenge interpretation cleared. Select your self-reported Summary line and next case to check again.'
+    challengeVerdictEl.className='predictDetail'
+   }
+   if(challengeWhyEl)challengeWhyEl.textContent=''
+   if(challengeNextEl)challengeNextEl.textContent=''
   }
  }
 
