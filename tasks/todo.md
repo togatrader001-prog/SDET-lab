@@ -16,7 +16,7 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 
 ## Sprint 3 · Stock and release judgment
 
-- [ ] S07 Reproduce the last-item complaint. Independent of S04–S06. Add a separate opt-in stock scenario using a shared inventory module and the store UI. Test stock of zero, one and two against a documented rule. Preserve normal checkout.
+- [x] S07 Reproduce the last-item complaint. Independent of S04–S06. Add a separate opt-in stock scenario using a shared inventory module and the store UI. Test stock of zero, one and two against a documented rule. Preserve normal checkout.
 - [ ] S08 Protect inventory state. Requires S07. Supply a weak Node starter and optional worked regression. Verify last-item failure before correction, success after, and unchanged stock after rejection in disposable fixtures.
 - [ ] S09 Make a release decision. Requires S03, S06 and S08. Show evidence for both tickets and let the learner record a recommendation and residual risk. Test incomplete evidence, a passing retest and regression of a previously passing case.
 
@@ -39,3 +39,5 @@ S05 delivered in 27223c5. Storefront, challenge and pricing checks 26/26, npm te
 S06 delivered in c62b1a0. Storefront, challenge and pricing checks 29/29, npm test 7/7 and committed diff check passed. Offline feedback matched all seven Node outcomes.
 
 Sprint 2 review — Learners can distinguish a weak test from a detected shipping defect or an invalid run. Next, S07 introduces state changes. Ask learners to verify remaining stock after both accepted and rejected purchases.
+
+S07 delivered in 230413b. Storefront checks 35/35, npm test 7/7 and committed diff check passed offline. Stock one reproduced the rejection. The corrected fixture sold the last item and kept zero stock on rejection. Next is S08 learner regression testing.
