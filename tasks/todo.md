@@ -24,7 +24,13 @@ Each row gives a learner outcome, prerequisites and the acceptance test. See [sp
 
 - [x] S10 Replay duplicate payments. Independent. Send E1 twice as separate objects and E2 once through a real worker. Show two shipments for A and one for B against the expected one each. Reset to a clean queue. Link the shared editable module and Node starter.
 - [x] S11 Investigate a missing shipment. Requires S10. Compare direct calls and subscribed events with a selectable disconnected listener. Show which calls reached fulfillment and let the learner diagnose why a direct test stays green.
-- [ ] S12 Trace a delayed retry. Requires S10. Step through E1, E2, then a delayed E1. Let learners reorder deliveries and compare actual fulfillment calls with their predicted shipment list. Show the first divergence.
+- [x] S12 Trace a delayed retry. Requires S10. Step through E1, E2, then a delayed E1. Let learners reorder deliveries and compare actual fulfillment calls with their predicted shipment list. Show the first divergence.
+
+## Sprint 5 · Lesson 05 carrier quotes
+
+- [ ] S13 Investigate a free delivery shown as unavailable. In a working quote desk, choose routes returning zero, a paid quote or no route. Show the exact value and the resulting customer label from an editable module shared with a real Node starter.
+- [ ] S14 Observe the carrier call. Requires S13. Swap the quote provider for a controllable stub, inspect actual call arguments and return values, and detect a wrong destination even when the displayed price matches.
+- [ ] S15 Handle a carrier outage. Requires S13. Reproduce a failed lookup, retry successfully and distinguish transport failure from an unavailable route without leaving stale price information.
 
 ## Delivery log
 
@@ -55,3 +61,5 @@ S09 delivered in ece63f2. Gemini reported 45 focused and 7 repository checks pas
 S10 delivered in f0d9896. Four focused offline checks passed. The retry reproduced A,A,B and the fixed worker yielded A,B. Next is S11 comparing direct calls with subscriptions.
 
 S11 delivered in 4100956. Five focused offline checks passed. Disconnecting the listener left the direct test green but prevented event delivery. Next is S12 delayed retries.
+
+S12 delivered in 9ecff8c. Six focused offline checks passed. Sprint 4 review — moving the retry changed the first erroneous shipment from step three to step two. Sprint 5 expands to visual test doubles (roadmap #9) and interactive tickets (#22) in Lesson 05. Dispatch test effectiveness remains a later option.
