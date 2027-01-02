@@ -5,6 +5,8 @@ import {
   createDispatchSession,
   createMissingShipmentSession,
   evaluateMissingShipmentDiagnosis,
+  createDelayedRetrySession,
+  parseShipmentPrediction,
   dispatchDesk,
   connectDispatchDesk,
   renderDispatchSvg,
@@ -216,4 +218,114 @@ test('S11 diagnosis feedback and connectDispatchDesk wire missing-shipment contr
   els.get('comparePathsBtn').onclick()
   assert.equal(els.get('missingCompare').dataset.state, 'both-shipped')
   assert.match(els.get('missingSubscribedResult').textContent, /\[A\] · shipped/)
+})
+
+test('S12 delayed retry steps, reorders, replays, resets, and pinpoints first prediction and rule divergence', async () => {
+  assert.equal(parseShipmentPrediction('bad!').state, 'invalid')
+  assert.deepEqual(parseShipmentPrediction('a, b').list, ['A', 'B'])
+
+  const html = dispatchDesk(s => '<pre>' + s + '</pre>')
+  assert.match(html, /Trace a delayed retry/)
+  assert.match(html, /delayedPredictionInput/)
+  assert.match(html, /delayedStepBtn/)
+
+  const els = new Map()
+  const ids = [
+    'dispatchLoadStatus', 'reloadDispatchWorker',
+    'delayedStepBadge', 'delayedPredictionInput', 'delayedPredictionHint',
+    'delayedPresetAB', 'delayedPresetBA', 'delayedPresetABA', 'delayedPresetClear',
+    'delayedSlot0', 'delayedSlotLabel0', 'delayedUp0', 'delayedDown0',
+    'delayedSlot1', 'delayedSlotLabel1', 'delayedUp1', 'delayedDown1',
+    'delayedSlot2', 'delayedSlotLabel2', 'delayedUp2', 'delayedDown2',
+    'delayedStepBtn', 'delayedReplayBtn', 'delayedResetRunBtn', 'delayedResetOrderBtn',
+    'delayedCompare', 'delayedActual', 'delayedPredicted', 'delayedRuleExpected',
+    'delayedPredDivergence', 'delayedRuleDivergence', 'delayedTraceRows'
+  ]
+  for (const id of ids) {
+    const attrs = {}
+    els.set(id, {
+      id, value: '', textContent: '', innerHTML: '', className: '', disabled: false,
+      dataset: {}, isConnected: true, onclick: null, oninput: null,
+      setAttribute(k, v) { attrs[k] = v },
+      getAttribute(k) { return attrs[k] }
+    })
+  }
+
+  await connectDispatchDesk({
+    doc: { getElementById: id => els.get(id) ?? null },
+    loc: { protocol: 'http:', href: 'http://localhost/index.html' },
+    loadWorker: async () => createWorker
+  })
+
+  // Predict A, B and step through E1 -> E2 -> delayed E1 on starter worker
+  els.get('delayedPresetAB').onclick()
+  els.get('delayedStepBtn').onclick()
+  assert.equal(els.get('delayedActual').textContent, '[A]')
+  assert.equal(els.get('delayedCompare').dataset.state, 'stepping')
+
+  els.get('delayedStepBtn').onclick()
+  assert.equal(els.get('delayedActual').textContent, '[A, B]')
+  assert.equal(els.get('delayedCompare').dataset.state, 'stepping')
+
+  els.get('delayedStepBtn').onclick()
+  assert.equal(els.get('delayedActual').textContent, '[A, B, A]')
+  assert.equal(els.get('delayedCompare').dataset.state, 'diverged')
+  assert.match(els.get('delayedPredDivergence').textContent, /Call #3.*Step 3/)
+  assert.match(els.get('delayedRuleDivergence').textContent, /Step 3.*call #3/)
+  assert.match(els.get('delayedTraceRows').innerHTML, /FIRST RULE DIVERGENCE/)
+  assert.match(els.get('delayedTraceRows').innerHTML, /FIRST PREDICTION DIVERGENCE/)
+
+  // Predicting the buggy output matches prediction while still flagging the business-rule divergence
+  els.get('delayedPresetABA').onclick()
+  assert.match(els.get('delayedPredDivergence').textContent, /Matches your prediction \[A, B, A\]/)
+  assert.match(els.get('delayedRuleDivergence').textContent, /Step 3.*call #3/)
+
+  // Reorder: move E2 ahead of E1 -> rule order becomes [B, A], run resets to Step 0, replay produces [B, A, A]
+  els.get('delayedUp1').onclick()
+  assert.equal(els.get('delayedSlotLabel0').textContent, 'Payment E2 → B')
+  assert.equal(els.get('delayedRuleExpected').textContent, '[B, A]')
+  assert.equal(els.get('delayedActual').textContent, '[]')
+
+  els.get('delayedPresetBA').onclick()
+  els.get('delayedReplayBtn').onclick()
+  assert.equal(els.get('delayedActual').textContent, '[B, A, A]')
+  assert.match(els.get('delayedPredDivergence').textContent, /Call #3.*Step 3/)
+
+  // Reset run and restore default order cleanly
+  els.get('delayedResetRunBtn').onclick()
+  assert.equal(els.get('delayedActual').textContent, '[]')
+  els.get('delayedResetOrderBtn').onclick()
+  assert.equal(els.get('delayedSlotLabel0').textContent, 'Payment E1 → A')
+  assert.equal(els.get('delayedRuleExpected').textContent, '[A, B]')
+
+  // Verify fixed worker matches both reordered prediction and business rule, and reordering retry earlier shifts divergence to Step 2
+  const fixedWorker = fulfill => {
+    const seen = new Set()
+    return {
+      handle(event) {
+        if (seen.has(event.id)) return
+        fulfill(event.orderId)
+        seen.add(event.id)
+      }
+    }
+  }
+  const fixedSession = createDelayedRetrySession(fixedWorker)
+  fixedSession.reorder(['e2', 'e1', 'delayed-e1'])
+  fixedSession.setPrediction('B, A')
+  const fixedSnap = fixedSession.replay()
+  assert.deepEqual(fixedSnap.actual, ['B', 'A'])
+  assert.equal(fixedSnap.firstRuleDivergence, null)
+  assert.equal(fixedSnap.firstPredictionDivergence, null)
+  assert.equal(fixedSnap.status, 'verified')
+
+  const earlyRetrySession = createDelayedRetrySession(createWorker)
+  earlyRetrySession.reorder(['e1', 'delayed-e1', 'e2'])
+  earlyRetrySession.setPrediction('A, B')
+  const earlySnap = earlyRetrySession.replay()
+  assert.deepEqual(earlySnap.actual, ['A', 'A', 'B'])
+  assert.equal(earlySnap.firstRuleDivergence.stepNo, 2)
+  assert.equal(earlySnap.firstRuleDivergence.callNo, 2)
+  assert.equal(earlySnap.firstPredictionDivergence.callNo, 2)
+  assert.equal(earlySnap.firstPredictionDivergence.expected, 'B')
+  assert.equal(earlySnap.firstPredictionDivergence.actual, 'A')
 })
