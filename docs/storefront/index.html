@@ -36,6 +36,15 @@
 
       <nav class="header-actions" aria-label="Store navigation">
         <a class="practice-link" href="../index.html#lesson-1-store" target="_top">Practice guide</a>
+        <button
+          type="button"
+          class="ticket-toggle-btn"
+          id="inventory-header-toggle"
+          aria-expanded="false"
+          aria-controls="inventory-ticket-panel"
+        >
+          Stock ticket
+        </button>
         <a class="bag-jump" id="header-cart-link" href="#bag-panel" aria-label="Jump to shopping bag">
           <span>Bag</span>
           <span class="bag-jump-count" id="header-cart-count">0</span>
@@ -81,6 +90,97 @@
           </button>
         </div>
       </div>
+
+      <section class="inventory-ticket-bar" id="inventory-ticket" aria-labelledby="inventory-ticket-heading">
+        <div class="inventory-ticket-head">
+          <div class="inventory-ticket-intro">
+            <span class="ticket-pill">Ticket #2 · Opt-in</span>
+            <h2 id="inventory-ticket-heading">Last-item stock check</h2>
+            <p class="inventory-ticket-teaser">
+              Separate from your shipping bag: reproduce the complaint that the last item in stock cannot be bought.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="ticket-open-btn"
+            id="inventory-ticket-toggle"
+            aria-expanded="false"
+            aria-controls="inventory-ticket-panel"
+          >
+            Open stock ticket
+          </button>
+        </div>
+
+        <div class="inventory-ticket-panel" id="inventory-ticket-panel" hidden>
+          <div class="inventory-rule-box" id="inventory-rule">
+            <div class="inventory-item-meta">
+              <strong id="inventory-item-name">Limited Brass Pencil Sharpener</strong>
+              <span class="inventory-item-sku" id="inventory-item-sku">SKU FS-BRS-01 · Separate from shipping checkout</span>
+            </div>
+            <p class="inventory-rule-text" id="inventory-rule-text">
+              <strong>Business rule:</strong> Buying 1 unit succeeds whenever available stock is 1 or more (including the last item at 1 in stock, leaving 0). At 0 in stock, the purchase is rejected and stock stays unchanged at 0. Rejected purchases must always preserve remaining stock.
+            </p>
+            <p class="inventory-module-note">
+              Backed by shared editable <code>inventory.mjs</code> — ordinary bag items, receipts, and shipping calculations stay untouched.
+            </p>
+          </div>
+
+          <div class="inventory-scenario-group" role="group" aria-label="Choose starting stock">
+            <span class="inventory-group-label">Starting stock:</span>
+            <div class="stock-presets">
+              <button type="button" class="stock-preset-btn" id="stock-preset-0" data-stock-preset="0" aria-pressed="false">
+                <span class="stock-preset-count">0 in stock</span>
+                <span class="stock-preset-desc">Out-of-stock control</span>
+              </button>
+              <button type="button" class="stock-preset-btn" id="stock-preset-1" data-stock-preset="1" aria-pressed="true">
+                <span class="stock-preset-count">1 in stock</span>
+                <span class="stock-preset-desc">Last item boundary</span>
+              </button>
+              <button type="button" class="stock-preset-btn" id="stock-preset-2" data-stock-preset="2" aria-pressed="false">
+                <span class="stock-preset-count">2 in stock</span>
+                <span class="stock-preset-desc">Buy, then repeat to last item</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="inventory-action-buttons">
+            <button type="button" class="inventory-primary-btn" id="inventory-buy-btn">Buy 1 unit</button>
+            <button type="button" class="inventory-secondary-btn" id="inventory-repeat-btn" disabled>Repeat purchase</button>
+            <button type="button" class="text-btn" id="inventory-reset-btn">Reset stock</button>
+          </div>
+
+          <div class="inventory-error" id="inventory-error" role="alert" hidden></div>
+
+          <div class="inventory-feedback" id="inventory-feedback" data-state="ready" role="status" aria-live="polite">
+            <dl class="inventory-readout">
+              <div>
+                <dt>Starting stock</dt>
+                <dd id="inventory-starting-stock">1 in stock</dd>
+              </div>
+              <div>
+                <dt>Action</dt>
+                <dd id="inventory-action">Waiting — click Buy 1 unit</dd>
+              </div>
+              <div>
+                <dt>Result</dt>
+                <dd id="inventory-result">Ready</dd>
+              </div>
+              <div>
+                <dt>Remaining stock</dt>
+                <dd id="inventory-remaining-stock">1 in stock</dd>
+              </div>
+            </dl>
+            <p class="inventory-summary" id="inventory-summary">
+              Starting at 1 in stock. Click Buy 1 unit to test buying the last item.
+            </p>
+          </div>
+
+          <div class="inventory-history-wrap" id="inventory-history-wrap" hidden>
+            <h3 class="inventory-history-heading">Attempt log</h3>
+            <ol class="inventory-history" id="inventory-history" aria-label="Stock purchase attempts"></ol>
+          </div>
+        </div>
+      </section>
 
       <noscript>
         <p class="noscript-banner">Enable JavaScript to add items to your bag and calculate shipping.</p>
