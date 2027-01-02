@@ -264,6 +264,325 @@ export function renderDispatchSvg(snap) {
   return `<svg viewBox="0 0 640 176" aria-hidden="true" font-family="Consolas,monospace">${head}${arrows}${left}${workerBox}${right}</svg>`
 }
 
+export function createEventBus() {
+  const listeners = new Map()
+  return {
+    on(eventName, listener) {
+      const name = String(eventName)
+      let set = listeners.get(name)
+      if (!set) {
+        set = new Set()
+        listeners.set(name, set)
+      }
+      set.add(listener)
+      return this
+    },
+    emit(eventName, ...args) {
+      const set = listeners.get(String(eventName))
+      if (!set || !set.size) return false
+      for (const fn of [...set]) fn(...args)
+      return true
+    },
+    listenerCount(eventName) {
+      return listeners.get(String(eventName))?.size ?? 0
+    },
+    listenerNames() {
+      return [...listeners.entries()].filter(([, set]) => set.size > 0).map(([name]) => name)
+    }
+  }
+}
+
+export const MISSING_DIAGNOSIS_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: 'bypasses-subscription',
+    label: "Direct worker.handle() skips worker.listen(source), so a disconnected or misspelled 'paid' subscription is never tested."
+  }),
+  Object.freeze({
+    id: 'handler-broken',
+    label: 'worker.handle() is broken and refuses to ship order A until a retry arrives.'
+  }),
+  Object.freeze({
+    id: 'dedup-blocked',
+    label: "The worker's seen Set blocked the very first 'paid' event for E1."
+  }),
+  Object.freeze({
+    id: 'emitter-drops-sync',
+    label: "Emitting 'paid' runs asynchronously and drops payloads unless you await emit()."
+  })
+])
+
+export function createMissingShipmentSession(createWorkerFn, { disconnected = true } = {}) {
+  let factory = createWorkerFn
+  let isDisconnected = Boolean(disconnected)
+  let direct = null
+  let subscribed = null
+
+  function createFreshWorker(calls) {
+    const worker = factory(orderId => { calls.push(String(orderId)) })
+    if (!worker || typeof worker.handle !== 'function') {
+      throw new TypeError('createWorker(fulfill) must return an object with handle(event)')
+    }
+    return worker
+  }
+
+  function runDirect() {
+    const fulfillCalls = []
+    const payload = { id: 'E1', orderId: 'A' }
+    let error = null
+    try {
+      const worker = createFreshWorker(fulfillCalls)
+      worker.handle(payload)
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+    direct = {
+      entry: 'worker.handle(E1)',
+      payload,
+      fulfillCalls,
+      shipped: fulfillCalls.length > 0,
+      passed: !error && fulfillCalls.length === 1 && fulfillCalls[0] === 'A',
+      error
+    }
+    return snapshot()
+  }
+
+  function runSubscribed() {
+    const fulfillCalls = []
+    const payload = { id: 'E1', orderId: 'A' }
+    const bus = createEventBus()
+    let listenCalled = false
+    let deliveredToListener = false
+    let error = null
+    try {
+      const worker = createFreshWorker(fulfillCalls)
+      if (!isDisconnected) {
+        if (typeof worker.listen !== 'function') {
+          throw new TypeError('createWorker(fulfill) must return an object with listen(source)')
+        }
+        worker.listen(bus)
+        listenCalled = true
+      }
+      deliveredToListener = bus.emit('paid', payload)
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+    subscribed = {
+      entry: "bus.emit('paid', E1)",
+      payload,
+      disconnected: isDisconnected,
+      listenCalled,
+      paidListenerCount: bus.listenerCount('paid'),
+      registeredChannels: bus.listenerNames(),
+      deliveredToListener,
+      fulfillCalls,
+      shipped: fulfillCalls.length > 0,
+      passed: !error && fulfillCalls.length === 1 && fulfillCalls[0] === 'A',
+      error
+    }
+    return snapshot()
+  }
+
+  function compareBoth() {
+    runDirect()
+    runSubscribed()
+    return snapshot()
+  }
+
+  function setDisconnected(flag) {
+    isDisconnected = Boolean(flag)
+    direct = null
+    subscribed = null
+    return snapshot()
+  }
+
+  function reset(nextFactory) {
+    if (nextFactory) factory = nextFactory
+    direct = null
+    subscribed = null
+    return snapshot()
+  }
+
+  function snapshot() {
+    const d = direct ? { ...direct, payload: { ...direct.payload }, fulfillCalls: [...direct.fulfillCalls] } : null
+    const s = subscribed
+      ? {
+          ...subscribed,
+          payload: { ...subscribed.payload },
+          fulfillCalls: [...subscribed.fulfillCalls],
+          registeredChannels: [...subscribed.registeredChannels]
+        }
+      : null
+
+    let status = 'idle'
+    let summary = isDisconnected
+      ? "Disconnected listener selected. Run both paths to compare direct worker.handle(E1) against bus.emit('paid', E1)."
+      : "Connected listener selected (real worker.listen). Run both paths to verify 'paid' events reach fulfillment."
+
+    if (d?.error || s?.error) {
+      status = 'error'
+      summary = 'Worker error: ' + (d?.error || s?.error)
+    } else if (d && s) {
+      if (d.passed && !s.shipped) {
+        status = 'split-pass'
+        if (s.disconnected) {
+          summary = "Split outcome: direct worker.handle(E1) called fulfill('A') (direct test stays GREEN), but bus.emit('paid', E1) hit 0 listeners and called fulfill() 0 times — order A never shipped."
+        } else if (s.registeredChannels.length > 0) {
+          summary = `Split outcome: direct worker.handle(E1) shipped ['A'], but real worker.listen() subscribed to ${fmtList(s.registeredChannels)} instead of 'paid' — 0 fulfillment calls on 'paid'.`
+        } else {
+          summary = "Split outcome: direct worker.handle(E1) shipped ['A'], but real worker.listen() registered 0 'paid' listeners — order A never shipped."
+        }
+      } else if (d.passed && s.passed) {
+        status = 'both-shipped'
+        summary = "Both paths reached fulfill('A'): direct worker.handle(E1) shipped ['A'] and real worker.listen(bus) delivered 'paid' to ship ['A']."
+      } else if (!d.shipped && !s.shipped) {
+        status = 'both-missed'
+        summary = "Neither path reached fulfill(): direct returned [] and 'paid' event returned [] — check worker.handle()."
+      } else {
+        status = 'mismatch'
+        summary = `Unexpected fulfillment calls: direct ${fmtList(d.fulfillCalls)} vs 'paid' event ${fmtList(s.fulfillCalls)}.`
+      }
+    } else if (d) {
+      status = 'partial'
+      summary = d.passed
+        ? "Direct call shipped ['A'] (direct test GREEN). Now emit 'paid' through the event bus to check whether real orders ship."
+        : `Direct call returned ${fmtList(d.fulfillCalls)}. Now emit 'paid' to compare both paths.`
+    } else if (s) {
+      status = 'partial'
+      summary = s.shipped
+        ? `Subscribed 'paid' event shipped ${fmtList(s.fulfillCalls)} (${s.paidListenerCount} listener on 'paid'). Run direct worker.handle(E1) to compare.`
+        : "Subscribed 'paid' event reached 0 fulfillment calls (order never shipped). Run direct worker.handle(E1) to see why a direct test still passes."
+    }
+
+    return {
+      disconnected: isDisconnected,
+      direct: d,
+      subscribed: s,
+      contrastObserved: status === 'split-pass',
+      status,
+      summary
+    }
+  }
+
+  return { runDirect, runSubscribed, compareBoth, setDisconnected, reset, snapshot }
+}
+
+export function evaluateMissingShipmentDiagnosis(choiceId, snap) {
+  const chosen = MISSING_DIAGNOSIS_OPTIONS.find(o => o.id === choiceId)
+  if (!chosen) {
+    return {
+      state: 'invalid',
+      headline: 'Pick a diagnosis first.',
+      detail: "Select why a direct worker.handle(E1) test stays green while a 'paid' event ships nothing."
+    }
+  }
+  const hasSplit = Boolean(snap?.contrastObserved)
+  const bothShipped = snap?.status === 'both-shipped'
+  if (chosen.id === 'bypasses-subscription') {
+    if (hasSplit) {
+      return {
+        state: 'correct',
+        headline: 'Correct diagnosis — confirmed by your live comparison.',
+        detail: "Direct worker.handle(E1) called fulfill('A') directly and bypassed worker.listen(source), while bus.emit('paid', E1) hit 0 listeners (fulfill calls: []). Add a test in docs/dispatch/worker.test.mjs using new EventEmitter(), worker.listen(source), and source.emit('paid', payment) so broken wiring fails loudly."
+      }
+    }
+    return {
+      state: 'correct-unverified',
+      headline: 'Right reasoning — now reproduce the split live.',
+      detail: bothShipped
+        ? "Right: direct handle() bypasses worker.listen(source). Switch to Disconnected listener above and click Compare direct vs 'paid' event to watch direct stay ['A'] while 'paid' drops to []."
+        : "Right: direct handle() bypasses worker.listen(source). Click Compare direct vs 'paid' event with Disconnected listener selected to verify ['A'] vs [] firsthand."
+    }
+  }
+  if (chosen.id === 'handler-broken') {
+    return {
+      state: 'incorrect',
+      headline: 'Check the direct call evidence.',
+      detail: snap?.direct?.passed
+        ? "worker.handle(E1) already called fulfill('A') on the first try with no retry needed. The handler works — the break is between the 'paid' event source and handle()."
+        : "Run direct worker.handle(E1) above: it ships ['A'] immediately, which rules out a broken handler and points to the missing 'paid' subscription."
+    }
+  }
+  if (chosen.id === 'dedup-blocked') {
+    return {
+      state: 'incorrect',
+      headline: 'seen did not block a fresh first event.',
+      detail: "Each path runs on a fresh worker where E1 has never been seen. With a disconnected listener, 0 listeners receive 'paid' so handle() never even executes."
+    }
+  }
+  return {
+    state: 'incorrect',
+    headline: "EventEmitter.emit('paid', event) is synchronous.",
+    detail: "Switch to Connected listener (real worker.listen) and emit 'paid': bus.emit('paid', E1) synchronously calls handle() and fulfills ['A'] without any await. The missing shipment happened because nothing was listening on 'paid'."
+  }
+}
+
+export function renderMissingShipmentSvg(snap) {
+  const cyan = '#62dcea'
+  const orange = '#ff986a'
+  const mint = '#91e8b0'
+  const paper = '#e9f4f6'
+  const dim = '#9db3bb'
+
+  const d = snap.direct
+  const s = snap.subscribed
+  const dColor = !d ? dim : d.passed ? mint : orange
+  const sWireColor = snap.disconnected || (s && s.paidListenerCount === 0) ? orange : mint
+  const sOutColor = !s ? dim : s.passed ? mint : orange
+
+  const directText = !d ? 'NOT RUN' : d.error ? 'ERROR' : `fulfill ${fmtList(d.fulfillCalls)}`
+  const directBadge = !d ? 'IDLE' : d.passed ? 'TEST GREEN' : 'FAIL'
+
+  const wireLabel = snap.disconnected
+    ? 'DISCONNECTED'
+    : s
+      ? (s.paidListenerCount > 0 ? "listen('paid') ✓" : `0 ON 'paid'`)
+      : "worker.listen('paid')"
+  const wireSub = snap.disconnected
+    ? "0 listeners on 'paid'"
+    : s
+      ? (s.paidListenerCount > 0
+          ? `${s.paidListenerCount} listener attached`
+          : (s.registeredChannels.length ? 'only ' + s.registeredChannels.join(',') : 'not subscribed'))
+      : 'real subscription active'
+
+  const subText = !s ? 'NOT RUN' : s.error ? 'ERROR' : `fulfill ${fmtList(s.fulfillCalls)}`
+  const subBadge = !s ? 'IDLE' : s.passed ? 'SHIPPED' : 'NEVER SHIPPED'
+
+  const lane1 = `<text x="16" y="20" fill="${dim}" font-size="11">DIRECT CALL PATH (UNIT TEST)</text>`
+    + `<rect x="14" y="28" width="136" height="44" fill="#122129" stroke="${cyan}"/>`
+    + `<text x="82" y="47" fill="${paper}" font-size="11" text-anchor="middle">Payment E1 → A</text>`
+    + `<text x="82" y="63" fill="${dim}" font-size="10" text-anchor="middle">worker.handle(E1)</text>`
+    + `<path d="M150 50H234M226 44L234 50 226 56" fill="none" stroke="${dColor}" stroke-width="2"/>`
+    + `<rect x="238" y="28" width="152" height="44" fill="#172731" stroke="${dColor}"/>`
+    + `<text x="314" y="47" fill="${paper}" font-size="12" font-weight="bold" text-anchor="middle">worker.handle()</text>`
+    + `<text x="314" y="63" fill="${dim}" font-size="10" text-anchor="middle">skips worker.listen()</text>`
+    + `<path d="M390 50H454M446 44L454 50 446 56" fill="none" stroke="${dColor}" stroke-width="2"/>`
+    + `<rect x="458" y="28" width="168" height="44" fill="${d?.passed ? '#122624' : '#111b20'}" stroke="${dColor}"/>`
+    + `<text x="542" y="47" fill="${paper}" font-size="11" text-anchor="middle">${esc(directText)}</text>`
+    + `<text x="542" y="63" fill="${dColor}" font-size="10" font-weight="bold" text-anchor="middle">${esc(directBadge)}</text>`
+
+  const brokenGap = snap.disconnected || (s && s.paidListenerCount === 0)
+  const subArrow2 = brokenGap
+    ? `<path d="M390 134H454" fill="none" stroke="${orange}" stroke-width="2" stroke-dasharray="4 4"/>`
+      + `<text x="422" y="128" fill="${orange}" font-size="12" font-weight="bold" text-anchor="middle">✕</text>`
+    : `<path d="M390 134H454M446 128L454 134 446 140" fill="none" stroke="${sOutColor}" stroke-width="2"/>`
+
+  const lane2 = `<text x="16" y="104" fill="${dim}" font-size="11">SUBSCRIBED 'paid' EVENT PATH (PRODUCTION)</text>`
+    + `<rect x="14" y="112" width="136" height="44" fill="#122129" stroke="${cyan}"/>`
+    + `<text x="82" y="131" fill="${paper}" font-size="11" text-anchor="middle">bus.emit('paid')</text>`
+    + `<text x="82" y="147" fill="${dim}" font-size="10" text-anchor="middle">E1 → A</text>`
+    + `<path d="M150 134H234M226 128L234 134 226 140" fill="none" stroke="${cyan}" stroke-width="2"/>`
+    + `<rect x="238" y="112" width="152" height="44" fill="${brokenGap ? '#352019' : '#172731'}" stroke="${sWireColor}" ${brokenGap ? 'stroke-dasharray="5 3"' : ''}/>`
+    + `<text x="314" y="131" fill="${sWireColor}" font-size="11" font-weight="bold" text-anchor="middle">${esc(wireLabel)}</text>`
+    + `<text x="314" y="147" fill="${dim}" font-size="10" text-anchor="middle">${esc(wireSub)}</text>`
+    + subArrow2
+    + `<rect x="458" y="112" width="168" height="44" fill="${s ? (s.passed ? '#122624' : '#352019') : '#111b20'}" stroke="${sOutColor}"/>`
+    + `<text x="542" y="131" fill="${paper}" font-size="11" text-anchor="middle">${esc(subText)}</text>`
+    + `<text x="542" y="147" fill="${sOutColor}" font-size="10" font-weight="bold" text-anchor="middle">${esc(subBadge)}</text>`
+
+  return `<svg viewBox="0 0 640 176" aria-hidden="true" font-family="Consolas,monospace">${lane1}${lane2}</svg>`
+}
+
 export function dispatchDesk(code) {
   return `<article class="dispatchDesk">
  <div class="between">
@@ -351,17 +670,88 @@ export function dispatchDesk(code) {
   </section>
  </div>
 
+ <section class="dispatchConsole" aria-labelledby="missingShipmentHeading">
+  <div class="between">
+   <h2 id="missingShipmentHeading">2. Investigate a missing shipment</h2>
+   <span id="missingListenerBadge" class="predictRule">Listener: disconnected (0 on 'paid')</span>
+  </div>
+  <p>A customer paid for order <b>A</b>, yet nothing shipped — even though the direct unit test passed. Compare a direct <code>worker.handle(E1)</code> call against emitting a real <code>'paid'</code> event through <code>worker.listen(source)</code> on fresh instances of your live worker.</p>
+
+  <div class="missingModeRow" role="group" aria-label="Subscription wiring mode">
+   <span class="predictRule">Listener wiring:</span>
+   <button type="button" id="listenerDisconnectedBtn" class="dispatchToggle" aria-pressed="true">Disconnected listener (broken 'paid' wiring)</button>
+   <button type="button" id="listenerConnectedBtn" class="dispatchToggle" aria-pressed="false">Connected listener (real worker.listen)</button>
+  </div>
+
+  <div class="dispatchActions">
+   <button type="button" id="comparePathsBtn" class="dispatchPrimary">Compare direct vs 'paid' event</button>
+   <button type="button" id="runDirectBtn" class="dispatchSecondary">Call worker.handle(E1)</button>
+   <button type="button" id="runSubscribedBtn" class="dispatchWarn">Emit 'paid' event</button>
+   <button type="button" id="resetMissingBtn" class="dispatchGhost">Reset comparison</button>
+  </div>
+
+  <div id="missingPipeline" class="dispatchPipeline" aria-label="Direct call versus subscribed event pipeline"></div>
+
+  <div id="missingCompare" class="dispatchCompare" data-state="idle" role="status" aria-live="polite">
+   <div class="missingCompareGrid">
+    <div class="dispatchStat">
+     <span class="predictRule">Direct call · worker.handle(E1)</span>
+     <strong id="missingDirectResult">Not run</strong>
+    </div>
+    <div class="dispatchStat">
+     <span class="predictRule">Subscribed event · bus.emit('paid', E1)</span>
+     <strong id="missingSubscribedResult">Not run</strong>
+    </div>
+   </div>
+   <p id="missingVerdict">Disconnected listener selected. Run both paths to compare direct worker.handle(E1) against bus.emit('paid', E1).</p>
+  </div>
+
+  <div class="compareTableWrap">
+   <table class="compareTable">
+    <thead>
+     <tr>
+      <th scope="col">Delivery path</th>
+      <th scope="col">Subscription</th>
+      <th scope="col">Actual fulfill() calls</th>
+      <th scope="col">Outcome</th>
+     </tr>
+    </thead>
+    <tbody id="missingRows">
+     <tr><td colspan="4">Run either path or click Compare direct vs 'paid' event.</td></tr>
+    </tbody>
+   </table>
+  </div>
+
+  <div class="missingDiagnosis">
+   <div class="challengeField">
+    <label for="missingDiagnosisSelect">Diagnose: why does a direct <code>worker.handle(E1)</code> test stay green while the order never ships?</label>
+    <select id="missingDiagnosisSelect">
+     <option value="">Choose a diagnosis…</option>
+     ${MISSING_DIAGNOSIS_OPTIONS.map(o => `<option value="${o.id}">${esc(o.label)}</option>`).join('')}
+    </select>
+   </div>
+   <div class="challengeActions">
+    <button type="button" id="checkMissingDiagnosis" class="dispatchPrimary">Check diagnosis</button>
+    <button type="button" id="resetMissingDiagnosis" class="dispatchGhost">Clear</button>
+   </div>
+   <div id="missingDiagnosisFeedback" class="challengeFeedback" data-state="idle" role="status" aria-live="polite">
+    <p id="missingDiagnosisHeadline">Compare both paths above, then explain why a passing direct test did not catch the missing shipment.</p>
+    <p id="missingDiagnosisDetail" class="predictDetail"></p>
+   </div>
+  </div>
+ </section>
+
  <div class="storeSteps">
   <div>
-   <h2>2. Edit and test in VS Code</h2>
+   <h2>3. Edit and test in VS Code</h2>
    <p>Open <b>docs/dispatch</b> in VS Code. Both this desk and the <a href="./dispatch/worker.test.mjs" target="_blank" rel="noopener">Node starter test</a> import the same editable <a href="./dispatch/worker.mjs" target="_blank" rel="noopener">worker.mjs</a> (see <a href="./dispatch/README.md" target="_blank" rel="noopener">README.md</a>). Your original exercise in <code>exercises/02-worker/</code> stays untouched.</p>
    ${code("Set-Location 'docs/dispatch'\nnode --test worker.test.mjs", true)}
-   <p>Expect 1 passing test before editing: the starter sends <b>E1</b> only once, so it misses duplicate retries.</p>
+   <p>Expect 1 passing test before editing: the starter sends <b>E1</b> only once via <code>worker.handle()</code>, so it misses duplicate retries and never exercises <code>worker.listen()</code>.</p>
   </div>
   <div>
-   <h2>3. Fix and reload live</h2>
-   <p>Add a test in <b>docs/dispatch/worker.test.mjs</b> that sends <code>E1</code>, retries <code>{ ...payment }</code> as a new object, and sends <code>E2</code> for <code>B</code> expecting <code>['A', 'B']</code>. Watch it fail with <code>['A', 'A', 'B']</code>.</p>
-   <p>Then guard duplicate IDs in <b>docs/dispatch/worker.mjs</b> using <code>seen.has(event.id)</code>, rerun <code>node --test worker.test.mjs</code>, and click <b>Reload worker ↻</b> above to verify <b>A, B</b> live.</p>
+   <h2>4. Fix and reload live</h2>
+   <p>Add tests in <b>docs/dispatch/worker.test.mjs</b> for duplicate retries (<code>['A', 'B']</code>) and a real <code>EventEmitter</code> subscribed via <code>worker.listen(source)</code> emitting <code>'paid'</code>.</p>
+   <p>Guard duplicate IDs in <b>docs/dispatch/worker.mjs</b> using <code>seen.has(event.id)</code>, rerun <code>node --test worker.test.mjs</code>, and click <b>Reload worker ↻</b> above to verify both investigations live.</p>
   </div>
  </div>
  <footer><a href="#lesson-2-2">← Practice</a><a href="#lesson-2-3">Review →</a></footer>
@@ -395,16 +785,39 @@ export function connectDispatchDesk({
   const deliveryRows = doc.getElementById('deliveryRows')
   const shipmentRows = doc.getElementById('shipmentRows')
   const reloadBtn = doc.getElementById('reloadDispatchWorker')
+  const missingListenerBadge = doc.getElementById('missingListenerBadge')
+  const listenerDisconnectedBtn = doc.getElementById('listenerDisconnectedBtn')
+  const listenerConnectedBtn = doc.getElementById('listenerConnectedBtn')
+  const missingPipeline = doc.getElementById('missingPipeline')
+  const missingCompare = doc.getElementById('missingCompare')
+  const missingDirectResult = doc.getElementById('missingDirectResult')
+  const missingSubscribedResult = doc.getElementById('missingSubscribedResult')
+  const missingVerdict = doc.getElementById('missingVerdict')
+  const missingRows = doc.getElementById('missingRows')
+  const diagnosisSelect = doc.getElementById('missingDiagnosisSelect')
+  const checkDiagnosisBtn = doc.getElementById('checkMissingDiagnosis')
+  const resetDiagnosisBtn = doc.getElementById('resetMissingDiagnosis')
+  const diagnosisFeedback = doc.getElementById('missingDiagnosisFeedback')
+  const diagnosisHeadline = doc.getElementById('missingDiagnosisHeadline')
+  const diagnosisDetail = doc.getElementById('missingDiagnosisDetail')
   const buttons = [
     doc.getElementById('sendE1'),
     doc.getElementById('retryE1'),
     doc.getElementById('sendE2'),
     doc.getElementById('replayAll'),
-    doc.getElementById('resetDispatch')
+    doc.getElementById('resetDispatch'),
+    listenerDisconnectedBtn,
+    listenerConnectedBtn,
+    doc.getElementById('comparePathsBtn'),
+    doc.getElementById('runDirectBtn'),
+    doc.getElementById('runSubscribedBtn'),
+    doc.getElementById('resetMissingBtn')
   ]
 
   let session = null
+  let missingSession = null
   let reloadCount = 0
+  let diagnosisSubmitted = false
 
   function setDisabled(disabled) {
     buttons.forEach(btn => { if (btn) btn.disabled = disabled })
@@ -466,17 +879,110 @@ export function connectDispatchDesk({
     }
   }
 
+  function renderDiagnosis() {
+    if (!diagnosisFeedback) return
+    if (!diagnosisSubmitted) {
+      diagnosisFeedback.dataset.state = 'idle'
+      if (diagnosisHeadline) {
+        diagnosisHeadline.textContent = 'Compare both paths above, then explain why a passing direct test did not catch the missing shipment.'
+      }
+      if (diagnosisDetail) diagnosisDetail.textContent = ''
+      return
+    }
+    const result = evaluateMissingShipmentDiagnosis(diagnosisSelect?.value || '', missingSession?.snapshot())
+    diagnosisFeedback.dataset.state = result.state
+    if (diagnosisHeadline) diagnosisHeadline.textContent = result.headline
+    if (diagnosisDetail) diagnosisDetail.textContent = result.detail
+  }
+
+  function renderMissing(snap) {
+    if (listenerDisconnectedBtn && typeof listenerDisconnectedBtn.setAttribute === 'function') {
+      listenerDisconnectedBtn.setAttribute('aria-pressed', snap.disconnected ? 'true' : 'false')
+    }
+    if (listenerConnectedBtn && typeof listenerConnectedBtn.setAttribute === 'function') {
+      listenerConnectedBtn.setAttribute('aria-pressed', snap.disconnected ? 'false' : 'true')
+    }
+    if (missingListenerBadge) {
+      missingListenerBadge.textContent = snap.disconnected
+        ? "Listener: disconnected (0 on 'paid')"
+        : snap.subscribed
+          ? `Listener: real worker.listen (${snap.subscribed.paidListenerCount} on 'paid')`
+          : 'Listener: real worker.listen(source)'
+    }
+    if (missingPipeline) missingPipeline.innerHTML = renderMissingShipmentSvg(snap)
+    if (missingCompare) missingCompare.dataset.state = snap.status
+    if (missingDirectResult) {
+      const d = snap.direct
+      missingDirectResult.textContent = !d
+        ? 'Not run'
+        : d.error
+          ? 'Error: ' + d.error
+          : `${fmtList(d.fulfillCalls)} · ${d.passed ? 'direct test GREEN' : 'failed'}`
+      missingDirectResult.className = !d ? '' : d.passed ? 'match' : 'miss'
+    }
+    if (missingSubscribedResult) {
+      const s = snap.subscribed
+      missingSubscribedResult.textContent = !s
+        ? 'Not run'
+        : s.error
+          ? 'Error: ' + s.error
+          : `${fmtList(s.fulfillCalls)} · ${s.passed ? 'shipped' : 'never shipped'}`
+      missingSubscribedResult.className = !s ? '' : s.passed ? 'match' : 'miss'
+    }
+    if (missingVerdict) {
+      missingVerdict.textContent = snap.summary
+      missingVerdict.className = snap.status === 'both-shipped'
+        ? 'match'
+        : snap.status === 'split-pass' || snap.status === 'both-missed' || snap.status === 'mismatch' || snap.status === 'error'
+          ? 'miss'
+          : 'predictDetail'
+    }
+    if (missingRows) {
+      const rows = []
+      if (snap.direct) {
+        const d = snap.direct
+        const state = d.passed ? 'fixed' : 'mismatch'
+        const outcome = d.error ? 'Error: ' + d.error : d.passed ? 'Direct test passes (order A fulfilled)' : 'Did not fulfill A'
+        rows.push(`<tr data-state="${state}"><th>${esc(d.entry)}</th><td>Bypassed (not called)</td><td>${esc(fmtList(d.fulfillCalls))} (${d.fulfillCalls.length})</td><td>${esc(outcome)}</td></tr>`)
+      }
+      if (snap.subscribed) {
+        const s = snap.subscribed
+        const state = s.passed ? 'fixed' : 'mismatch'
+        const subDesc = s.disconnected
+          ? "Disconnected (0 listeners on 'paid')"
+          : s.paidListenerCount > 0
+            ? `worker.listen → 'paid' (${s.paidListenerCount} listener)`
+            : s.registeredChannels.length
+              ? `worker.listen → ${fmtList(s.registeredChannels)} (0 on 'paid')`
+              : "worker.listen → 0 listeners on 'paid'"
+        const outcome = s.error
+          ? 'Error: ' + s.error
+          : s.passed
+            ? 'Order A shipped via real event'
+            : 'Order A never shipped (0 calls)'
+        rows.push(`<tr data-state="${state}"><th>${esc(s.entry)}</th><td>${esc(subDesc)}</td><td>${esc(fmtList(s.fulfillCalls))} (${s.fulfillCalls.length})</td><td>${esc(outcome)}</td></tr>`)
+      }
+      missingRows.innerHTML = rows.length
+        ? rows.join('')
+        : "<tr><td colspan=\"4\">Run either path or click Compare direct vs 'paid' event.</td></tr>"
+    }
+    if (diagnosisSubmitted) renderDiagnosis()
+  }
+
   async function loadLiveWorker() {
     reloadCount += 1
     setDisabled(true)
+    const keepDisconnected = missingSession ? missingSession.snapshot().disconnected : true
     if (loc.protocol === 'file:') {
       session = createDispatchSession(starterCreateWorker)
+      missingSession = createMissingShipmentSession(starterCreateWorker, { disconnected: keepDisconnected })
       if (loadStatus) {
         loadStatus.textContent = 'Opened via file:// — using built-in starter copy. Serve over HTTP to load live VS Code edits to docs/dispatch/worker.mjs.'
         loadStatus.className = 'dispatchStatus predictMismatch'
       }
       setDisabled(false)
       render(session.snapshot())
+      renderMissing(missingSession.snapshot())
       return
     }
     if (loadStatus) {
@@ -487,15 +993,18 @@ export function connectDispatchDesk({
       const createWorkerFn = await loadWorker(loc, reloadCount)
       if (loadStatus && 'isConnected' in loadStatus && !loadStatus.isConnected) return
       session = createDispatchSession(createWorkerFn)
+      missingSession = createMissingShipmentSession(createWorkerFn, { disconnected: keepDisconnected })
       if (loadStatus) {
         loadStatus.textContent = `Loaded live docs/dispatch/worker.mjs (load #${reloadCount}) — clean queue ready.`
         loadStatus.className = 'dispatchStatus match'
       }
       setDisabled(false)
       render(session.snapshot())
+      renderMissing(missingSession.snapshot())
     } catch (err) {
       if (loadStatus && 'isConnected' in loadStatus && !loadStatus.isConnected) return
       session = null
+      missingSession = null
       if (loadStatus) {
         loadStatus.textContent = 'Could not load docs/dispatch/worker.mjs: ' + (err instanceof Error ? err.message : String(err)) + '. Fix the file and click Reload worker ↻.'
         loadStatus.className = 'dispatchStatus miss'
@@ -507,11 +1016,34 @@ export function connectDispatchDesk({
     const el = doc.getElementById(id)
     if (el) el.onclick = () => { if (session) render(fn()) }
   }
+  const bindMissing = (id, fn) => {
+    const el = doc.getElementById(id)
+    if (el) el.onclick = () => { if (missingSession) renderMissing(fn()) }
+  }
   bind('sendE1', () => session.send('e1'))
   bind('retryE1', () => session.send('retry-e1'))
   bind('sendE2', () => session.send('e2'))
   bind('replayAll', () => session.replayScenario())
   bind('resetDispatch', () => session.reset())
+  bindMissing('listenerDisconnectedBtn', () => missingSession.setDisconnected(true))
+  bindMissing('listenerConnectedBtn', () => missingSession.setDisconnected(false))
+  bindMissing('comparePathsBtn', () => missingSession.compareBoth())
+  bindMissing('runDirectBtn', () => missingSession.runDirect())
+  bindMissing('runSubscribedBtn', () => missingSession.runSubscribed())
+  bindMissing('resetMissingBtn', () => missingSession.reset())
+  if (checkDiagnosisBtn) {
+    checkDiagnosisBtn.onclick = () => {
+      diagnosisSubmitted = true
+      renderDiagnosis()
+    }
+  }
+  if (resetDiagnosisBtn) {
+    resetDiagnosisBtn.onclick = () => {
+      diagnosisSubmitted = false
+      if (diagnosisSelect) diagnosisSelect.value = ''
+      renderDiagnosis()
+    }
+  }
   if (reloadBtn) reloadBtn.onclick = () => { loadLiveWorker() }
 
   return loadLiveWorker()

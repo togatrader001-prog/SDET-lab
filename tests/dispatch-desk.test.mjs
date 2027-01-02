@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWorker } from '../docs/dispatch/worker.mjs'
-import { createDispatchSession, dispatchDesk, connectDispatchDesk, renderDispatchSvg } from '../src/dispatch-desk.js'
+import {
+  createDispatchSession,
+  createMissingShipmentSession,
+  evaluateMissingShipmentDiagnosis,
+  dispatchDesk,
+  connectDispatchDesk,
+  renderDispatchSvg,
+  renderMissingShipmentSvg
+} from '../src/dispatch-desk.js'
 
 test('real starter worker reproduces A, A, B vs expected A, B on new-object retry and resets cleanly', () => {
   const session = createDispatchSession(createWorker)
@@ -106,4 +114,106 @@ test('dispatchDesk markup and connectDispatchDesk wire controls, VS Code paths, 
   assert.equal(els.get('dispatchActual').textContent, '[]')
   assert.equal(els.get('dispatchExpected').textContent, '[]')
   assert.equal(els.get('shipmentCount').textContent, '0 shipments')
+})
+
+test('S11 missing-shipment session contrasts direct handle() vs real worker.listen paid events and disconnected toggle', () => {
+  const session = createMissingShipmentSession(createWorker)
+
+  // Default disconnected listener reproduces the missing shipment while direct test stays green
+  let snap = session.compareBoth()
+  assert.equal(snap.disconnected, true)
+  assert.deepEqual(snap.direct.fulfillCalls, ['A'])
+  assert.equal(snap.direct.passed, true)
+  assert.equal(snap.subscribed.paidListenerCount, 0)
+  assert.deepEqual(snap.subscribed.fulfillCalls, [])
+  assert.equal(snap.subscribed.shipped, false)
+  assert.equal(snap.status, 'split-pass')
+  assert.equal(snap.contrastObserved, true)
+
+  const splitSvg = renderMissingShipmentSvg(snap)
+  assert.match(splitSvg, /TEST GREEN/)
+  assert.match(splitSvg, /DISCONNECTED/)
+  assert.match(splitSvg, /NEVER SHIPPED/)
+
+  // Toggling to connected uses real worker.listen(bus) so 'paid' reaches fulfillment
+  session.setDisconnected(false)
+  snap = session.compareBoth()
+  assert.equal(snap.disconnected, false)
+  assert.equal(snap.subscribed.paidListenerCount, 1)
+  assert.deepEqual(snap.direct.fulfillCalls, ['A'])
+  assert.deepEqual(snap.subscribed.fulfillCalls, ['A'])
+  assert.equal(snap.status, 'both-shipped')
+
+  // Misspelled real worker.listen channel still exposes split-pass even when connected
+  const wrongChannelWorker = fulfill => ({
+    handle(event) { fulfill(event.orderId) },
+    listen(source) { source.on('payment', this.handle) }
+  })
+  const wrongSnap = createMissingShipmentSession(wrongChannelWorker, { disconnected: false }).compareBoth()
+  assert.equal(wrongSnap.status, 'split-pass')
+  assert.equal(wrongSnap.subscribed.paidListenerCount, 0)
+  assert.deepEqual(wrongSnap.subscribed.registeredChannels, ['payment'])
+  assert.match(wrongSnap.summary, /payment/)
+})
+
+test('S11 diagnosis feedback and connectDispatchDesk wire missing-shipment controls live', async () => {
+  const html = dispatchDesk(s => '<pre>' + s + '</pre>')
+  assert.match(html, /Investigate a missing shipment/)
+  assert.match(html, /listenerDisconnectedBtn/)
+  assert.match(html, /missingDiagnosisSelect/)
+
+  const els = new Map()
+  const ids = [
+    'dispatchLoadStatus', 'dispatchPipeline', 'dispatchCompare', 'dispatchActual',
+    'dispatchExpected', 'dispatchCounts', 'dispatchVerdict', 'deliveryCount',
+    'shipmentCount', 'deliveryRows', 'shipmentRows', 'reloadDispatchWorker',
+    'sendE1', 'retryE1', 'sendE2', 'replayAll', 'resetDispatch',
+    'missingListenerBadge', 'listenerDisconnectedBtn', 'listenerConnectedBtn',
+    'comparePathsBtn', 'runDirectBtn', 'runSubscribedBtn', 'resetMissingBtn',
+    'missingPipeline', 'missingCompare', 'missingDirectResult',
+    'missingSubscribedResult', 'missingVerdict', 'missingRows',
+    'missingDiagnosisSelect', 'checkMissingDiagnosis', 'resetMissingDiagnosis',
+    'missingDiagnosisFeedback', 'missingDiagnosisHeadline', 'missingDiagnosisDetail'
+  ]
+  for (const id of ids) {
+    const attrs = {}
+    els.set(id, {
+      id, value: '', textContent: '', innerHTML: '', className: '', disabled: false,
+      dataset: {}, isConnected: true, onclick: null,
+      setAttribute(k, v) { attrs[k] = v },
+      getAttribute(k) { return attrs[k] }
+    })
+  }
+
+  await connectDispatchDesk({
+    doc: { getElementById: id => els.get(id) ?? null },
+    loc: { protocol: 'http:', href: 'http://localhost/index.html' },
+    loadWorker: async () => createWorker
+  })
+
+  // Disconnected comparison exposes direct [A] vs subscribed []
+  els.get('comparePathsBtn').onclick()
+  assert.match(els.get('missingDirectResult').textContent, /\[A\] · direct test GREEN/)
+  assert.match(els.get('missingSubscribedResult').textContent, /\[\] · never shipped/)
+  assert.equal(els.get('missingCompare').dataset.state, 'split-pass')
+
+  // Diagnosis check distinguishes wrong vs right explanation
+  els.get('missingDiagnosisSelect').value = 'handler-broken'
+  els.get('checkMissingDiagnosis').onclick()
+  assert.equal(els.get('missingDiagnosisFeedback').dataset.state, 'incorrect')
+
+  els.get('missingDiagnosisSelect').value = 'bypasses-subscription'
+  els.get('checkMissingDiagnosis').onclick()
+  assert.equal(els.get('missingDiagnosisFeedback').dataset.state, 'correct')
+
+  // Verify direct evaluation helper on empty and unverified states
+  assert.equal(evaluateMissingShipmentDiagnosis('', null).state, 'invalid')
+  assert.equal(evaluateMissingShipmentDiagnosis('bypasses-subscription', { contrastObserved: false, status: 'idle' }).state, 'correct-unverified')
+
+  // Switch to connected listener and verify real worker.listen ships A
+  els.get('listenerConnectedBtn').onclick()
+  assert.equal(els.get('listenerConnectedBtn').getAttribute('aria-pressed'), 'true')
+  els.get('comparePathsBtn').onclick()
+  assert.equal(els.get('missingCompare').dataset.state, 'both-shipped')
+  assert.match(els.get('missingSubscribedResult').textContent, /\[A\] · shipped/)
 })

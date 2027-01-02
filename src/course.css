@@ -33,16 +33,24 @@
 .dispatchPipeline{background:var(--code);padding:12px;clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,0 100%)}
 .dispatchPipeline svg{display:block;width:100%;max-height:190px;background-image:linear-gradient(#25303588 1px,transparent 1px),linear-gradient(90deg,#25303588 1px,transparent 1px);background-size:21px 21px}
 .dispatchCompare{padding:12px 14px;background:var(--code);border-left:3px solid #45616c;display:flex;flex-direction:column;gap:8px}
-.dispatchCompare[data-state=duplicate],.dispatchCompare[data-state=missing],.dispatchCompare[data-state=mismatch],.dispatchCompare[data-state=error]{border-left-color:var(--red)}
-.dispatchCompare[data-state=verified-full]{border-left-color:#91e8b0}
-.dispatchCompare[data-state=verified-partial]{border-left-color:#62dcea}
+.dispatchCompare[data-state=duplicate],.dispatchCompare[data-state=missing],.dispatchCompare[data-state=mismatch],.dispatchCompare[data-state=error],.dispatchCompare[data-state=split-pass],.dispatchCompare[data-state=both-missed]{border-left-color:var(--red)}
+.dispatchCompare[data-state=verified-full],.dispatchCompare[data-state=both-shipped]{border-left-color:#91e8b0}
+.dispatchCompare[data-state=verified-partial],.dispatchCompare[data-state=partial]{border-left-color:#62dcea}
 .dispatchCompareGrid{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.missingCompareGrid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.missingModeRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dispatchToggle{background:var(--code);color:var(--ink);border:1px solid #45616c;padding:8px 12px;font-size:13px}
+.dispatchToggle[aria-pressed=true]{border-color:#ff986a;color:#ffb488;background:#3c2821}
+.missingDiagnosis{display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid #2b383d}
+.challengeFeedback[data-state=correct]{border-left-color:#91e8b0}
+.challengeFeedback[data-state=correct-unverified]{border-left-color:#62dcea}
+.challengeFeedback[data-state=incorrect]{border-left-color:#ffda75}
 .dispatchStat{display:flex;flex-direction:column;gap:4px}
 .dispatchStat strong{font:700 clamp(16px,1.4vw,21px)/1.3 var(--mono)}
-#course #dispatchVerdict{margin:0;font:13px/1.45 var(--mono)}
+#course #dispatchVerdict,#course #missingVerdict{margin:0;font:13px/1.45 var(--mono)}
 .dispatchLedgers{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .dispatchLedgers .comparePanel{margin:0}
-@media(max-width:760px){.dispatchCompareGrid,.dispatchLedgers{grid-template-columns:1fr}}
+@media(max-width:760px){.dispatchCompareGrid,.missingCompareGrid,.dispatchLedgers{grid-template-columns:1fr}}
 .storeLesson #shopStatus{margin:6px 0;font:14px/1.5 var(--mono)}
 .predictPanel{margin:14px 0;padding:14px;background:var(--panel);border-top:2px solid var(--red)}
 #course .predictPanel h3{margin:0;font-size:17px}
