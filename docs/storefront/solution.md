@@ -83,7 +83,21 @@ Change `>` to `>=` in `docs/storefront/pricing.mjs`, then reload the store in Le
 
 Rerun `node --test pricing.test.mjs`. All 4 tests should now pass (`pass 4`, `fail 0`). Because the storefront page imports the same `pricing.mjs` module, reloading the storefront will also show `$0.00` shipping on a `$50.00` cart.
 
-## 5. Transfer variation
+## 5. Challenge your test against correct and defective copies
+
+You can verify that your `pricing.test.mjs` actually catches the `$50.00` boundary defect — even after you have already edited `pricing.mjs` — by running the built-in Node challenge command from `docs/storefront`:
+
+```sh
+node challenge.mjs
+```
+
+The command copies your actual `pricing.test.mjs` into isolated temporary directories, runs it against both a disposable **correct** `pricing.mjs` (control) and a disposable **defective** `pricing.mjs` (boundary defect), cleans up only its own temporary directories, and leaves your original `pricing.mjs` and `pricing.test.mjs` unchanged:
+
+- **With the weak `$10.00` starter test:** both copies pass (`DEFECT NOT CAUGHT`, exit code `1`), showing that a green test does not prove boundary coverage.
+- **With the `4999`, `5000`, and `5001` boundary assertions:** the correct copy passes (`4 passed, 0 failed`) and only the defective copy fails an assertion (`3 passed, 1 failed` — `DEFECT CAUGHT`, exit code `0`).
+- **If the control fails or an error/timeout occurs:** the runner reports `NOT PROOF OF DETECTION` (exit code `1`) rather than treating arbitrary errors as proof that the defect was caught.
+
+## 6. Transfer variation
 
 Try applying the same boundary-testing pattern to a second pricing rule or guard:
 
