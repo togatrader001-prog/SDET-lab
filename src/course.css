@@ -63,7 +63,19 @@
 #course #xrayBranchNote{margin:0;font:13px/1.45 var(--mono)}
 .quoteLedger{margin:14px 0;padding:14px;background:var(--panel);border-top:2px solid #62dcea;display:flex;flex-direction:column;gap:12px}
 .quoteDiagnosis{display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid #2b383d}
-@media(max-width:860px){.quoteWorkbench{grid-template-columns:1fr}.quoteMetricGrid{grid-template-columns:1fr}}
+.quoteModeBanner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:8px 0 12px;padding:9px 12px;background:var(--code);border-left:3px solid #62dcea;font:13px/1.45 var(--mono)}
+.quoteModeBanner[data-mode=active]{border-left-color:var(--red);background:#2d1f1b}
+.quoteTag[data-mode=stub]{background:#2b5968}
+.quoteTag[data-mode=bug]{background:#b03210}
+.quoteDoubleRoles{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.quoteRoleBox{padding:10px 12px;background:var(--code);border-top:2px solid #45616c;font:13px/1.45 var(--mono)}
+.quoteRoleBox strong{display:block;margin-bottom:3px;color:var(--ink)}
+.quoteRoleBox[data-role=stub]{border-top-color:#62dcea}
+.quoteRoleBox[data-role=spy]{border-top-color:#ff986a}
+.quoteControlGroup{display:flex;flex-direction:column;gap:6px}
+.quoteControlLabel{font:700 12px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--dim)}
+.quoteStubControls{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:860px){.quoteWorkbench,.quoteDoubleRoles,.quoteStubControls{grid-template-columns:1fr}.quoteMetricGrid{grid-template-columns:1fr}}
 .dispatchDesk .dispatchStatus{margin:8px 0 12px;font:13px/1.45 var(--mono)}
 .dispatchConsole{margin:14px 0;padding:14px;background:var(--panel);border-top:2px solid var(--red);display:flex;flex-direction:column;gap:12px}
 #course .dispatchConsole h3{margin:0;font-size:17px}

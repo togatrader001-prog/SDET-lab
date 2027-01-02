@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import { shippingLabel } from '../docs/quotes/service.mjs'
 import {
   QUOTE_ROUTES,
+  WRONG_DESTINATION_ZIP,
+  STUB_PRESETS,
   fixtureCarrier,
   createQuoteSession,
   evaluateFreeQuoteDiagnosis,
+  evaluateSpyDiagnosis,
   renderQuoteSvg,
   quoteDesk,
   connectQuoteDesk
@@ -99,4 +102,109 @@ test('quoteDesk markup and connectQuoteDesk wire routes, X-ray, diagnosis, and V
   els.get('freeQuoteDiagnosisSelect').value = 'falsy-zero'
   els.get('checkFreeQuoteDiagnosis').onclick()
   assert.equal(els.get('freeQuoteDiagnosisFeedback').dataset.state, 'correct')
+})
+
+test('controllable stub, call spy, wrong-destination price-match trap, and restore normal service', () => {
+  const session = createQuoteSession(shippingLabel)
+
+  // Stub controls output while spy records exact ZIP argument and returned value
+  session.selectRoute('free')
+  session.setStubPreset('custom-1250')
+  let snap = session.requestQuote()
+  assert.equal(snap.providerMode, 'stub')
+  assert.equal(snap.latest.customerLabel, '$12.50')
+  assert.equal(snap.latest.observedZip, '33601')
+  assert.equal(snap.latest.rawValue, 1250)
+  assert.equal(snap.latest.matches, true)
+  assert.equal(snap.spyCallCount, 1)
+
+  // Stub returning 0 still exposes the starter falsy-zero defect
+  session.setStubPreset('free-0')
+  snap = session.requestQuote()
+  assert.equal(snap.latest.customerLabel, 'Unavailable')
+  assert.equal(snap.latest.isFalsyZeroBug, true)
+
+  // Wrong-destination investigation: displayed price ($5.00) matches stub, spy catches 90210 !== 33601
+  snap = session.runWrongDestinationCase('free')
+  assert.equal(snap.latest.requestedZip, '33601')
+  assert.equal(snap.latest.observedZip, WRONG_DESTINATION_ZIP)
+  assert.equal(snap.latest.rawValue, 500)
+  assert.equal(snap.latest.customerLabel, '$5.00')
+  assert.equal(snap.latest.expectedLabel, '$5.00')
+  assert.equal(snap.latest.priceMatches, true)
+  assert.equal(snap.latest.zipMatches, false)
+  assert.equal(snap.latest.wrongZipWithMatchingPrice, true)
+  assert.equal(snap.status, 'wrong-zip-price-match')
+  assert.match(renderQuoteSvg(snap.latest), /PRICE OK · WRONG ZIP!/)
+  assert.equal(evaluateSpyDiagnosis('stub-ignores-zip', snap).state, 'correct')
+  assert.equal(evaluateSpyDiagnosis('stub-checks-zip', snap).state, 'incorrect')
+
+  // Easy restore back to normal fixture service
+  snap = session.restoreNormalService()
+  assert.equal(snap.isNormalService, true)
+  assert.equal(snap.providerMode, 'fixture')
+  assert.equal(snap.workflowMode, 'normal')
+  snap = session.requestQuote('paid')
+  assert.equal(snap.latest.observedZip, '33602')
+  assert.equal(snap.latest.rawValue, 500)
+  assert.equal(snap.latest.customerLabel, '$5.00')
+  assert.equal(snap.latest.matches, true)
+})
+
+test('connectQuoteDesk wires stub controls, spy table, wrong-destination diagnosis, and normal restore', async () => {
+  const html = quoteDesk(s => '<pre>' + s + '</pre>')
+  assert.match(html, /Stub controls what returns/)
+  assert.match(html, /Spy observes what was called/)
+  assert.match(html, /Back to normal service/)
+
+  const ids = [
+    'quoteLoadStatus', 'reloadQuoteService', 'quoteModeBanner', 'quoteModeText',
+    'restoreNormalServiceBtn', 'quoteServiceTag', 'quoteXrayRule',
+    'quoteRoute-paid', 'quoteRoute-free', 'quoteRoute-none',
+    'requestQuoteBtn', 'checkAllQuotesBtn', 'resetQuotesBtn',
+    'customerQuoteBox', 'customerDestText', 'customerBadge', 'customerLabelOut',
+    'customerExpectText', 'quoteTraceSvg', 'quoteXrayPanel', 'xrayRawValue',
+    'xrayTypeValue', 'xrayFalsyValue', 'xrayBranchNote',
+    'providerFixtureBtn', 'providerStubBtn',
+    ...STUB_PRESETS.map(p => 'stubPreset-' + p.id),
+    'workflowNormalBtn', 'workflowWrongZipBtn', 'runWrongDestCaseBtn',
+    'spyRestoreNormalBtn', 'clearSpyLogBtn', 'spyCountBadge', 'spySummary',
+    'spyLogRows', 'spyDiagnosisSelect', 'checkSpyDiagnosis', 'resetSpyDiagnosis',
+    'spyDiagnosisFeedback', 'spyDiagnosisHeadline', 'spyDiagnosisDetail'
+  ]
+  const els = new Map()
+  for (const id of ids) {
+    els.set(id, {
+      id, textContent: '', innerHTML: '', className: '', value: '', disabled: false,
+      dataset: {}, attrs: {}, isConnected: true, onclick: null,
+      setAttribute(k, v) { this.attrs[k] = v }
+    })
+  }
+
+  await connectQuoteDesk({
+    doc: { getElementById: id => els.get(id) ?? null },
+    loc: { protocol: 'http:', href: 'http://localhost/index.html' },
+    loadService: async () => shippingLabel
+  })
+
+  assert.equal(els.get('quoteModeBanner').dataset.mode, 'normal')
+  assert.equal(els.get('restoreNormalServiceBtn').disabled, true)
+
+  els.get('runWrongDestCaseBtn').onclick()
+  assert.equal(els.get('customerLabelOut').textContent, '$5.00')
+  assert.equal(els.get('customerBadge').textContent, 'Price matches · Wrong ZIP')
+  assert.match(els.get('spyLogRows').innerHTML, /90210/)
+  assert.match(els.get('spyLogRows').innerHTML, /Wrong ZIP \(price matched!\)/)
+  assert.equal(els.get('quoteModeBanner').dataset.mode, 'active')
+  assert.equal(els.get('restoreNormalServiceBtn').disabled, false)
+
+  els.get('spyDiagnosisSelect').value = 'stub-ignores-zip'
+  els.get('checkSpyDiagnosis').onclick()
+  assert.equal(els.get('spyDiagnosisFeedback').dataset.state, 'correct')
+
+  els.get('restoreNormalServiceBtn').onclick()
+  assert.equal(els.get('quoteModeBanner').dataset.mode, 'normal')
+  assert.equal(els.get('restoreNormalServiceBtn').disabled, true)
+  assert.equal(els.get('providerFixtureBtn').attrs['aria-pressed'], 'true')
+  assert.equal(els.get('workflowNormalBtn').attrs['aria-pressed'], 'true')
 })
