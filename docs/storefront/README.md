@@ -39,3 +39,18 @@ Key properties:
 - **Cleanup and runtime limit:** each child run has a default `5000 ms` timeout (`--timeout <ms>` to override), and only the disposable temporary directories created by the challenge are removed afterwards.
 
 See `solution.md` in this folder for the worked boundary tests and fix.
+
+## Ticket #2: Last-Item Inventory Exercise
+
+Open `docs/storefront` in VS Code and run the starter inventory test from its integrated terminal:
+
+```sh
+node --test inventory.test.mjs
+```
+
+`inventory.test.mjs` imports the same `inventory.mjs` module used by Ticket #2 (**Last-item stock check**) in the Field Supply storefront.
+
+1. Run `node --test inventory.test.mjs` before editing `inventory.mjs` — the weak starter passes even while buying the last item (`1` in stock) still fails.
+2. Add regression tests for buying the last item at `1` in stock, repeated purchases with `createInventory(2)` down to `0` and past `0`, and unchanged stock on rejection.
+3. Run `node --test inventory.test.mjs` to see the last-item test fail, then fix `inventory.mjs`, rerun until green, and reload the store to recheck Ticket #2.
+4. Optional worked regression: after trying your own tests, inspect or run `node --test inventory-worked.mjs` to compare against a complete regression suite (it fails on the two last-item tests before correction and passes all 5 tests after).

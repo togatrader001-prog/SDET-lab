@@ -179,6 +179,18 @@
             <h3 class="inventory-history-heading">Attempt log</h3>
             <ol class="inventory-history" id="inventory-history" aria-label="Stock purchase attempts"></ol>
           </div>
+
+          <section class="inventory-test-guide" id="inventory-test-guide" aria-labelledby="inventory-test-heading">
+            <h3 class="inventory-test-heading" id="inventory-test-heading">Protect stock with a Node regression test</h3>
+            <ol class="inventory-test-steps">
+              <li>Open <code>docs/storefront</code> in VS Code and open <code>inventory.test.mjs</code> (imports the same <code>inventory.mjs</code> used above).</li>
+              <li>In VS Code's integrated terminal, run <code>node --test inventory.test.mjs</code>. The starter test passes even while the last-item defect is still present.</li>
+              <li>Add tests for the last item (<code>1</code> in stock), repeated purchases with <code>createInventory(2)</code> through <code>0</code> and past <code>0</code>, and unchanged stock on rejection. Run <code>node --test inventory.test.mjs</code> to see the last-item test fail, then fix <code>inventory.mjs</code>, rerun until green, and reload the store.</li>
+            </ol>
+            <p class="inventory-worked-note" id="inventory-worked-note">
+              Optional worked regression: after trying your own tests, inspect or run <code>node --test inventory-worked.mjs</code>.
+            </p>
+          </section>
         </div>
       </section>
 
