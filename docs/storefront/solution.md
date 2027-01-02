@@ -95,7 +95,7 @@ The command copies your actual `pricing.test.mjs` into isolated temporary direct
 
 - **With the weak `$10.00` starter test:** both copies pass (`DEFECT NOT CAUGHT`, exit code `1`), showing that a green test does not prove boundary coverage.
 - **With the `4999`, `5000`, and `5001` boundary assertions:** the correct copy passes (`4 passed, 0 failed`) and only the defective copy fails an assertion (`3 passed, 1 failed` — `DEFECT CAUGHT`, exit code `0`).
-- **If the control fails or an error/timeout occurs:** the runner reports `NOT PROOF OF DETECTION` (exit code `1`) rather than treating arbitrary errors as proof that the defect was caught.
+- **With misleading failures:** the runner exits with code `1` and classifies each separately (`CONTROL FAILED`, `SYNTAX ERROR`, `ZERO TESTS EXECUTED`, `TIMED OUT`, or `RUNTIME ERROR` — including skipped-only suites and mixed assertion + error runs) with a plain-language next step.
 
 ## 6. Transfer variation
 

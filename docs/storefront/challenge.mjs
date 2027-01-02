@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Storefront pricing test challenge runner (S04).
+ * Storefront pricing test challenge runner (S04–S05).
  *
  * Run from docs/storefront:
  *   node challenge.mjs
@@ -198,10 +198,53 @@ export function parseTapReport(tapText) {
   };
 }
 
-function summarizeErrorDetail(run) {
-  if (run.timedOut) {
+function findStderrErrorLine(stderr, pattern) {
+  return stderr
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => pattern.test(line));
+}
+
+function summarizeErrorDetail(run, { childTimedOut = false } = {}) {
+  if (run.status === 'timeout') {
+    if (childTimedOut) {
+      return `Timed out after ${run.timeoutMs} ms`;
+    }
+    const timeoutFailure = run.nonAssertionFailures.find(
+      (failure) => failure.failureType === 'testTimeoutFailure'
+    );
+    if (timeoutFailure) {
+      const firstLine =
+        timeoutFailure.error.split('\n').find((line) => line.trim()) || 'test timed out';
+      return `${timeoutFailure.title} (${firstLine})`;
+    }
     return `Timed out after ${run.timeoutMs} ms`;
   }
+
+  if (run.status === 'syntax-error') {
+    const syntaxLine = findStderrErrorLine(run.stderr, /^SyntaxError:/);
+    if (syntaxLine) {
+      return syntaxLine;
+    }
+    const fallback = findStderrErrorLine(run.stderr, /\S/);
+    return fallback || 'Syntax error while loading test file';
+  }
+
+  if (run.status === 'zero-tests') {
+    if (run.counts.skipped > 0 || run.counts.todo > 0) {
+      const parts = [];
+      if (run.counts.skipped > 0) {
+        parts.push(`${run.counts.skipped} skipped`);
+      }
+      if (run.counts.todo > 0) {
+        parts.push(`${run.counts.todo} todo`);
+      }
+      return `0 tests executed (${parts.join(', ')})`;
+    }
+    return 'No tests were executed by node:test';
+  }
+
   if (run.spawnError) {
     return run.spawnError;
   }
@@ -211,30 +254,22 @@ function summarizeErrorDetail(run) {
     const firstLine = first.error.split('\n').find((line) => line.trim()) || '';
     return firstLine ? `${first.title} (${kind}: ${firstLine})` : `${first.title} (${kind})`;
   }
-  const stderrLine = run.stderr
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => /^(SyntaxError|ReferenceError|TypeError|RangeError|Error|ERR_[A-Z_]+):/.test(line));
+  const stderrLine = findStderrErrorLine(
+    run.stderr,
+    /^(?:SyntaxError|ReferenceError|TypeError|RangeError|URIError|EvalError|AssertionError(?:\s+\[[A-Z0-9_]+\])?|Error(?:\s+\[[A-Z0-9_]+\])?|ERR_[A-Z0-9_]+):/
+  );
   if (stderrLine) {
     return stderrLine;
   }
-  const fallbackStderr = run.stderr
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .find(Boolean);
+  const fallbackStderr = findStderrErrorLine(run.stderr, /\S/);
   if (fallbackStderr) {
     return fallbackStderr;
   }
-  if (!run.hasSummary || run.counts.tests === 0) {
-    return 'No tests were executed by node:test';
-  }
-  if (run.counts.pass === 0 && run.counts.fail === 0) {
-    return 'No tests passed (all tests were skipped or todo)';
-  }
   if (run.counts.cancelled > 0) {
     return `${run.counts.cancelled} test(s) cancelled`;
+  }
+  if (run.signal) {
+    return `Process terminated by signal ${run.signal}`;
   }
   return `Process exited with status ${run.exitCode ?? 'null'}`;
 }
@@ -281,12 +316,35 @@ function runSingleVariant({ variant, testSource, timeoutMs }) {
   }
 
   const parsed = parseTapReport(tapText);
-  const timedOut = child.error?.code === 'ETIMEDOUT';
-  const spawnError = child.error && !timedOut ? child.error.message : null;
+  const childTimedOut = child.error?.code === 'ETIMEDOUT';
+  const testTimedOut = parsed.nonAssertionFailures.some(
+    (failure) => failure.failureType === 'testTimeoutFailure'
+  );
+  const timedOut = childTimedOut || testTimedOut;
+  const spawnError = child.error && !childTimedOut ? child.error.message : null;
   const exitCode = child.status;
   const signal = child.signal || null;
   const stdout = child.stdout || '';
   const stderr = child.stderr || '';
+
+  const isSyntaxError =
+    !timedOut &&
+    !spawnError &&
+    signal === null &&
+    exitCode !== 0 &&
+    !parsed.hasSummary &&
+    /^\s*SyntaxError:/m.test(stderr.replace(/\r\n?/g, '\n'));
+
+  const isZeroTests =
+    !timedOut &&
+    !spawnError &&
+    signal === null &&
+    exitCode === 0 &&
+    parsed.nonAssertionFailures.length === 0 &&
+    parsed.counts.cancelled === 0 &&
+    (!parsed.hasSummary ||
+      parsed.counts.tests === 0 ||
+      (parsed.counts.pass === 0 && parsed.counts.fail === 0));
 
   const isCleanPass =
     !timedOut &&
@@ -312,11 +370,17 @@ function runSingleVariant({ variant, testSource, timeoutMs }) {
     parsed.assertionFailures.length > 0 &&
     parsed.nonAssertionFailures.length === 0;
 
-  const status = isCleanPass
-    ? 'passed'
-    : isAssertionFailure
-      ? 'assertion-failed'
-      : 'error';
+  const status = timedOut
+    ? 'timeout'
+    : isSyntaxError
+      ? 'syntax-error'
+      : isZeroTests
+        ? 'zero-tests'
+        : isCleanPass
+          ? 'passed'
+          : isAssertionFailure
+            ? 'assertion-failed'
+            : 'runtime-error';
 
   const result = {
     variant: variant.id,
@@ -337,11 +401,110 @@ function runSingleVariant({ variant, testSource, timeoutMs }) {
     detail: '',
   };
 
-  if (status === 'error') {
-    result.detail = summarizeErrorDetail(result);
+  if (status !== 'passed' && status !== 'assertion-failed') {
+    result.detail = summarizeErrorDetail(result, { childTimedOut });
   }
 
   return result;
+}
+
+function hasMixedFailure(run) {
+  return (
+    run.assertionFailures.length > 0 &&
+    (run.nonAssertionFailures.length > 0 || run.counts.cancelled > 0 || run.timedOut)
+  );
+}
+
+function classifyChallengeOutcome(correct, defective) {
+  if (correct.status === 'passed' && defective.status === 'assertion-failed') {
+    return {
+      outcome: 'detected',
+      detected: true,
+      summary: 'DEFECT CAUGHT',
+      guidance:
+        'Your test file passed on the correct pricing copy and failed an assertion only on the defective copy. Keep these boundary checks as your regression suite.',
+    };
+  }
+
+  if (correct.status === 'passed' && defective.status === 'passed') {
+    return {
+      outcome: 'not-detected',
+      detected: false,
+      summary: 'DEFECT NOT CAUGHT',
+      guidance:
+        'Your test file passed on both the correct copy and the defective copy. Next step: add a boundary assertion at $50.00 (5000 cents) expecting shipping 0 and total 5000, then run node challenge.mjs again.',
+    };
+  }
+
+  if (correct.status === 'syntax-error' || defective.status === 'syntax-error') {
+    return {
+      outcome: 'syntax-error',
+      detected: false,
+      summary: 'SYNTAX ERROR — NOT PROOF OF DETECTION',
+      guidance:
+        'Node could not parse or link your test file before running tests. Next step: fix the syntax or import error shown in Details, run node --test pricing.test.mjs until the file loads cleanly, then rerun node challenge.mjs.',
+    };
+  }
+
+  if (correct.status === 'timeout' || defective.status === 'timeout') {
+    const mixed = hasMixedFailure(correct) || hasMixedFailure(defective);
+    return {
+      outcome: 'timeout',
+      detected: false,
+      summary: 'TIMED OUT — NOT PROOF OF DETECTION',
+      guidance: mixed
+        ? 'A test timed out alongside a failing assertion, so this run cannot count as a clean detection. Next step: fix the hang or slow async wait shown in Details so every test finishes cleanly, verify node --test pricing.test.mjs completes quickly, then rerun node challenge.mjs.'
+        : 'A test run did not finish before the time limit, so a timeout cannot prove defect detection. Next step: check for infinite loops, unclosed handles, or promises that never resolve (or raise --timeout if needed), confirm node --test pricing.test.mjs finishes quickly, then rerun node challenge.mjs.',
+    };
+  }
+
+  if (correct.status === 'runtime-error' || defective.status === 'runtime-error') {
+    const mixed = hasMixedFailure(correct) || hasMixedFailure(defective);
+    return {
+      outcome: 'runtime-error',
+      detected: false,
+      summary: 'RUNTIME ERROR — NOT PROOF OF DETECTION',
+      guidance: mixed
+        ? 'A runtime error occurred alongside a failing assertion, so this run cannot count as a clean detection. Next step: fix the non-assertion error shown in Details (such as a bad import, typo, hook failure, or thrown exception) so only real assertions fail, then rerun node challenge.mjs.'
+        : 'A runtime error interrupted the test run, and crashes do not prove defect detection. Next step: fix the error shown in Details (such as an undefined name, wrong import path, or hook failure), confirm node --test pricing.test.mjs runs without crashes, then rerun node challenge.mjs.',
+    };
+  }
+
+  if (correct.status === 'zero-tests' || defective.status === 'zero-tests') {
+    const skippedOnly =
+      correct.counts.skipped > 0 ||
+      correct.counts.todo > 0 ||
+      defective.counts.skipped > 0 ||
+      defective.counts.todo > 0;
+    return {
+      outcome: 'zero-tests',
+      detected: false,
+      summary: 'ZERO TESTS EXECUTED — NOT PROOF OF DETECTION',
+      guidance: skippedOnly
+        ? 'Zero tests actually ran because every test was skipped or marked todo, so nothing checked the pricing rule. Next step: remove .skip or .todo (or add an active test() with a $50.00 / 5000-cent assertion) and rerun node challenge.mjs.'
+        : 'Zero tests were executed by node:test, so nothing checked the pricing rule. Next step: define at least one active node:test test() with an assertion at $50.00 (5000 cents) and rerun node challenge.mjs.',
+    };
+  }
+
+  if (correct.status === 'assertion-failed') {
+    const inverted = defective.status === 'passed';
+    return {
+      outcome: 'control-failed',
+      detected: false,
+      summary: 'CONTROL FAILED — NOT PROOF OF DETECTION',
+      guidance: inverted
+        ? 'Your test failed on the correct pricing copy (control) and passed on the defective copy, which means the assertion expects the buggy behavior. Next step: update your $50.00 (5000 cents) expectation to shipping 0 and total 5000 (free shipping at >= $50.00), then rerun node challenge.mjs.'
+        : 'Your test failed on the correct pricing copy (control), so this run cannot prove defect detection. Next step: check the failed assertion(s) under [1/2] against the $50.00 free-shipping rule (orders >= 5000 cents pay 0 shipping; smaller non-empty orders pay 500 cents), make the control pass first, then rerun node challenge.mjs.',
+    };
+  }
+
+  return {
+    outcome: 'runtime-error',
+    detected: false,
+    summary: 'RUNTIME ERROR — NOT PROOF OF DETECTION',
+    guidance:
+      'The test run did not finish with a clean pass or assertion failure. Next step: run node --test pricing.test.mjs directly to inspect the failure, fix it, then rerun node challenge.mjs.',
+  };
 }
 
 export function runChallenge({
@@ -369,35 +532,7 @@ export function runChallenge({
     timeoutMs,
   });
 
-  let outcome;
-  let detected = false;
-  let summary;
-  let guidance;
-
-  if (correct.status === 'passed' && defective.status === 'assertion-failed') {
-    outcome = 'detected';
-    detected = true;
-    summary = 'DEFECT CAUGHT';
-    guidance =
-      'Your test file passed on the correct pricing copy and failed an assertion only on the defective copy.';
-  } else if (correct.status === 'passed' && defective.status === 'passed') {
-    outcome = 'not-detected';
-    detected = false;
-    summary = 'DEFECT NOT CAUGHT';
-    guidance =
-      'Your test file passed on both the correct copy and the defective copy. Add a boundary assertion at $50.00 (5000 cents) so it passes on the correct copy and fails on the defective copy.';
-  } else {
-    outcome = 'inconclusive';
-    detected = false;
-    summary = 'NOT PROOF OF DETECTION';
-    if (correct.status === 'assertion-failed') {
-      guidance =
-        'Your test failed on the correct pricing copy (control), so this run cannot prove defect detection. Check your assertions against the $50.00 free-shipping rule and rerun.';
-    } else {
-      guidance =
-        'An execution error, timeout, zero-test run, or non-assertion failure occurred. Arbitrary errors are not proof of defect detection.';
-    }
-  }
+  const { outcome, detected, summary, guidance } = classifyChallengeOutcome(correct, defective);
 
   return {
     testFilePath: resolvedTestPath,
@@ -411,9 +546,23 @@ export function runChallenge({
   };
 }
 
+function formatCountSummary(counts) {
+  const parts = [`${counts.pass} passed`, `${counts.fail} failed`];
+  if (counts.skipped > 0) {
+    parts.push(`${counts.skipped} skipped`);
+  }
+  if (counts.todo > 0) {
+    parts.push(`${counts.todo} todo`);
+  }
+  if (counts.cancelled > 0) {
+    parts.push(`${counts.cancelled} cancelled`);
+  }
+  return parts.join(', ');
+}
+
 function formatRunLines(indexLabel, run) {
   const lines = [`[${indexLabel}] ${run.label}`];
-  const countSummary = `${run.counts.pass} passed, ${run.counts.fail} failed`;
+  const countSummary = formatCountSummary(run.counts);
 
   if (run.status === 'passed') {
     lines.push(`  Result: PASS (${countSummary})`);
@@ -423,11 +572,30 @@ function formatRunLines(indexLabel, run) {
     for (const failure of run.assertionFailures) {
       lines.push(`    - ${failure.title} (${failure.name || failure.code || 'AssertionError'})`);
     }
+  } else if (run.status === 'syntax-error') {
+    lines.push(`  Result: SYNTAX ERROR (exit ${run.exitCode ?? 'null'})`);
+    if (run.detail) {
+      lines.push(`  Details: ${run.detail}`);
+    }
+  } else if (run.status === 'zero-tests') {
+    const tag = run.hasSummary ? countSummary : '0 tests run';
+    lines.push(`  Result: ZERO TESTS EXECUTED (${tag})`);
+    if (run.detail) {
+      lines.push(`  Details: ${run.detail}`);
+    }
+  } else if (run.status === 'timeout') {
+    const hasPerTestTimeout = run.nonAssertionFailures.some(
+      (failure) => failure.failureType === 'testTimeoutFailure'
+    );
+    const tag = hasPerTestTimeout ? 'test timeout' : `timeout after ${run.timeoutMs} ms`;
+    lines.push(`  Result: TIMEOUT (${tag})`);
+    if (run.detail) {
+      lines.push(`  Details: ${run.detail}`);
+    }
   } else {
-    const codeTag = run.timedOut
-      ? `timeout after ${run.timeoutMs} ms`
-      : `exit ${run.exitCode ?? 'null'}`;
-    lines.push(`  Result: ERROR (${codeTag})`);
+    const exitTag = run.signal ? `signal ${run.signal}` : `exit ${run.exitCode ?? 'null'}`;
+    const runtimeTag = run.hasSummary ? `${exitTag}; ${countSummary}` : exitTag;
+    lines.push(`  Result: RUNTIME ERROR (${runtimeTag})`);
     if (run.detail) {
       lines.push(`  Details: ${run.detail}`);
     }
@@ -501,8 +669,11 @@ function printUsage() {
       '  2. Defective pricing copy (boundary defect: strict > $50.00 / 5000 cents)',
       '',
       'Your original pricing.mjs and pricing.test.mjs files are never modified.',
-      'Exit code 0 means the test passed on the correct copy and failed an assertion on the defective copy.',
-      'Exit code 1 means the defect was not caught or the run could not prove detection.',
+      'Outcomes:',
+      '  - DEFECT CAUGHT (exit 0): control passes and defective copy fails an assertion.',
+      '  - DEFECT NOT CAUGHT (exit 1): both copies pass.',
+      '  - CONTROL FAILED / SYNTAX ERROR / ZERO TESTS EXECUTED / TIMED OUT / RUNTIME ERROR (exit 1):',
+      '    misleading failures that do not prove detection.',
     ].join('\n')
   );
 }
