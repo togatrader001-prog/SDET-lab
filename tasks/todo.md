@@ -1,0 +1,25 @@
+# SDET Labs backlog
+
+Each row gives a learner outcome, prerequisites and the acceptance test. See [sprint reviews and definition of done](plan.md).
+
+## Sprint 1 · Receipt evidence
+
+- [ ] S01 Predict three totals in Lesson 01. No prerequisite. Enter $54.99, $50 and $50.01. All predictions match the promise while the actual $55 middle receipt is flagged. Reject malformed and empty input. Test the integrated Storefront feedback.
+- [ ] S02 Compare before and after a fix. Requires S01. Keep the first measured receipts across store reload, explicitly capture a second set, and show the $55 to $50 change with the two controls unchanged. Test partial runs and ensure an untried basket never appears to pass.
+- [ ] S03 Prepare a reproducible bug report. Requires S01. Generate selectable plain text from observed baskets with steps, expected and actual cents, impact and a learner explanation. Test that missing evidence is labeled and that no external submission occurs.
+
+## Sprint 2 · Test effectiveness
+
+- [ ] S04 Challenge a real Node test. Independent. In docs/storefront provide a documented Node command that runs the learner test against disposable correct and defective pricing copies. Test that the starter passes both and a boundary assertion fails only on the defective copy. Leave originals unchanged.
+- [ ] S05 Diagnose misleading failures. Requires S04. Classify a failing control, syntax error, zero tests and timeout separately from a caught defect. Verify each classification with small fixtures.
+- [ ] S06 Explain coverage in Lesson 01. Requires S05. Let the learner interpret their real command results, distinguish missing assertions from valid detection and choose the next case. Test feedback for a surviving defect and an invalid control. Keep terminal results explicitly self-reported.
+
+## Sprint 3 · Stock and release judgment
+
+- [ ] S07 Reproduce the last-item complaint. Independent of S04–S06. Add a separate opt-in stock scenario using a shared inventory module and the store UI. Test stock of zero, one and two against a documented rule. Preserve normal checkout.
+- [ ] S08 Protect inventory state. Requires S07. Supply a weak Node starter and optional worked regression. Verify last-item failure before correction, success after, and unchanged stock after rejection in disposable fixtures.
+- [ ] S09 Make a release decision. Requires S03, S06 and S08. Show evidence for both tickets and let the learner record a recommendation and residual risk. Test incomplete evidence, a passing retest and regression of a previously passing case.
+
+## Delivery log
+
+Baseline f83413e. Two earlier triggers delivered zero stories.
