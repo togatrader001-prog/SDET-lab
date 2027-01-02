@@ -1,3 +1,5 @@
+import {releaseReviewMarkup,connectReleaseReview} from './release-review.js'
+
 const money=n=>'$'+(n/100).toFixed(2)
 
 export const BASKETS=[
@@ -889,6 +891,7 @@ export function storefront(code){
    <p id="challengeNext" class="predictDetail"></p>
   </div>
  </section>
+ ${releaseReviewMarkup()}
  <footer><a href="#lesson-1-2">← Practice</a><a href="#lesson-1-3">Review →</a></footer>
  </article>`
 }
@@ -926,6 +929,16 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
  let loadGeneration=0
  let beforeCapture=null
  let afterCapture=null
+ const releaseReview=connectReleaseReview({
+  doc,
+  clip,
+  getShippingState:()=>({
+   before:beforeCapture?beforeCapture.receipts:observed,
+   after:afterCapture?afterCapture.receipts:null,
+   baselineSource:beforeCapture?'before-capture':observed.size>0?'live':'none'
+  }),
+  getChallengeOutcome:()=>challengeOutcomeEl?challengeOutcomeEl.value:''
+ })
 
  function rowStateName(rowStatus){
   if(rowStatus==='fixed')return 'fixed'
@@ -1009,6 +1022,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   }
   updateCompareStage()
   renderBugReport()
+  releaseReview.sync()
   return report
  }
 
@@ -1275,6 +1289,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
      :null
    if(invalidTarget&&typeof invalidTarget.focus==='function')invalidTarget.focus()
   }
+  releaseReview.sync()
   return evaluation
  }
 
@@ -1289,6 +1304,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   if(!selectEl)continue
   selectEl.onchange=()=>{
    selectEl.removeAttribute('aria-invalid')
+   releaseReview.sync()
    if(!challengeChecked)return
    challengeChecked=false
    if(challengeFeedbackEl)challengeFeedbackEl.dataset.state='idle'
@@ -1319,6 +1335,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
    }
    if(challengeWhyEl)challengeWhyEl.textContent=''
    if(challengeNextEl)challengeNextEl.textContent=''
+   releaseReview.sync()
   }
  }
 
@@ -1342,6 +1359,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   }else{
    renderComparison()
   }
+  releaseReview.handleStoreReload(loadGeneration)
   if(loc.protocol==='file:'){
    frame.hidden=true
    status.textContent='Store modules need the local website served over HTTP. Opening the HTML file directly cannot run the shop.'
@@ -1374,6 +1392,16 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
     if(checked)renderPredictions()
     updateCompareStage()
     renderBugReport()
+    releaseReview.sync()
+   }
+   const invPanel=shop?.getElementById('inventory-ticket-panel')
+   if(invPanel){
+    function updateInventory(){
+     if(!frame.isConnected||currentGeneration!==loadGeneration)return
+     releaseReview.handleInventoryDataset(invPanel.dataset?.inventory||'')
+    }
+    new Observer(updateInventory).observe(invPanel,{attributes:true,attributeFilter:['data-inventory']})
+    updateInventory()
    }
    new Observer(update).observe(cart,{attributes:true,attributeFilter:['data-quote']})
    update()

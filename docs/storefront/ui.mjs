@@ -715,6 +715,7 @@ export function initStorefront({
       : defaultScenarioSummary(1),
     errorText: trackerInitError ? `Inventory unavailable: ${trackerInitError}` : '',
     attempts: [],
+    observedByStock: {},
   };
 
   function validateInventoryResult(result) {
@@ -824,6 +825,8 @@ export function initStorefront({
       currentStock: inventoryState.currentStock,
       attempts: inventoryState.attempts.length,
       lastState: inventoryState.feedbackState,
+      observed: inventoryState.observedByStock,
+      error: inventoryState.errorText || '',
     });
   }
 
@@ -907,6 +910,14 @@ export function initStorefront({
       inventoryState.feedbackState = 'error';
       inventoryState.errorText = `Inventory unavailable: ${msg}`;
       inventoryState.summaryText = 'Check inventory.mjs to restore live stock checks.';
+      if (INVENTORY_STOCK_PRESETS.has(beforeStock)) {
+        inventoryState.observedByStock[beforeStock] = {
+          startingStock: beforeStock,
+          quantity: 1,
+          error: msg,
+          matchesRule: false,
+        };
+      }
       renderInventory();
       return;
     }
@@ -920,6 +931,14 @@ export function initStorefront({
       inventoryState.feedbackState = 'error';
       inventoryState.errorText = `Inventory unavailable: ${checked.error}`;
       inventoryState.summaryText = 'Check inventory.mjs to restore live stock checks.';
+      if (INVENTORY_STOCK_PRESETS.has(beforeStock)) {
+        inventoryState.observedByStock[beforeStock] = {
+          startingStock: beforeStock,
+          quantity: 1,
+          error: checked.error,
+          matchesRule: false,
+        };
+      }
       renderInventory();
       return;
     }
@@ -987,6 +1006,18 @@ export function initStorefront({
       matchesRule,
       preservedOnReject,
     });
+    if (INVENTORY_STOCK_PRESETS.has(result.startingStock)) {
+      inventoryState.observedByStock[result.startingStock] = {
+        startingStock: result.startingStock,
+        quantity: result.quantity,
+        accepted: result.accepted,
+        remainingStock: result.remainingStock,
+        expectedAccepted,
+        expectedRemaining,
+        matchesRule,
+        preservedOnReject,
+      };
+    }
 
     renderInventory();
   }
