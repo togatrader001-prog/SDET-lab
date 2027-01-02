@@ -140,6 +140,174 @@ export function gradeAllPredictions(inputsBySubtotal,observedBySubtotal=new Map(
  return {results,validCount,correctCount,invalidCount,mismatchCount:mismatched.length,summary}
 }
 
+function readReceipt(source,subtotal){
+ if(!source)return null
+ const value=source instanceof Map?source.get(subtotal):source[subtotal]
+ return Number.isInteger(value)?value:null
+}
+
+export function compareReceiptRuns(beforeBySubtotal=null,afterBySubtotal=null){
+ const hasBefore=beforeBySubtotal!==null&&beforeBySubtotal!==undefined
+ const hasAfter=afterBySubtotal!==null&&afterBySubtotal!==undefined
+ const rows=BASKETS.map(basket=>{
+  const before=readReceipt(beforeBySubtotal,basket.subtotal)
+  const after=readReceipt(afterBySubtotal,basket.subtotal)
+  const beforeObserved=before!==null
+  const afterObserved=after!==null
+  const beforeMatches=beforeObserved&&before===basket.promised
+  const afterMatches=afterObserved&&after===basket.promised
+  let status='idle'
+  let passed=false
+  let delta=null
+  let beforeText='Not captured'
+  let afterText='Not captured'
+  let resultText='Waiting for baseline'
+  if(!hasBefore&&!hasAfter){
+   // Keep default idle labels
+  }else if(hasBefore&&!hasAfter){
+   if(!beforeObserved){
+    status='missing-before'
+    beforeText='Missing (not observed)'
+    resultText='Missing before-fix observation'
+   }else if(beforeMatches){
+    status='baseline-match'
+    beforeText=money(before)+' (matches)'
+    resultText='Baseline saved · reload to retest'
+   }else{
+    status='baseline-mismatch'
+    beforeText=money(before)+' (mismatch)'
+    resultText='Mismatch recorded · reload to retest'
+   }
+  }else if(!beforeObserved&&!afterObserved){
+   status='missing'
+   beforeText='Missing (not observed)'
+   afterText='Missing (not observed)'
+   resultText='Missing before and after · not passing'
+  }else if(!beforeObserved&&afterObserved){
+   status='missing-before'
+   beforeText='Missing (not observed)'
+   afterText=money(after)
+   resultText='Missing before-fix observation · not passing'
+  }else if(beforeObserved&&!afterObserved){
+   status='missing-after'
+   beforeText=money(before)
+   afterText='Missing (not observed)'
+   resultText='Missing after-fix observation · not passing'
+  }else{
+   delta=after-before
+   beforeText=money(before)
+   afterText=money(after)
+   if(!beforeMatches&&afterMatches){
+    status='fixed'
+    passed=true
+    resultText='Fixed ('+money(before)+' → '+money(after)+')'
+   }else if(beforeMatches&&afterMatches){
+    status='unchanged-pass'
+    passed=true
+    resultText='Control unchanged ('+money(after)+')'
+   }else if(beforeMatches&&!afterMatches){
+    status='regressed'
+    resultText='Regressed ('+money(before)+' → '+money(after)+', expected '+money(basket.promised)+')'
+   }else if(before===after){
+    status='still-failing'
+    resultText='Still mismatched ('+money(after)+', expected '+money(basket.promised)+')'
+   }else{
+    status='changed-mismatch'
+    resultText='Changed mismatch ('+money(before)+' → '+money(after)+', expected '+money(basket.promised)+')'
+   }
+  }
+  return {
+   subtotal:basket.subtotal,
+   label:basket.label,
+   promised:basket.promised,
+   before,
+   after,
+   beforeObserved,
+   afterObserved,
+   delta,
+   status,
+   passed,
+   beforeText,
+   afterText,
+   resultText
+  }
+ })
+ const beforeCount=rows.filter(r=>r.beforeObserved).length
+ const afterCount=rows.filter(r=>r.afterObserved).length
+ const completeCount=rows.filter(r=>r.beforeObserved&&r.afterObserved).length
+ const missingBefore=rows.filter(r=>!r.beforeObserved)
+ const missingAfter=rows.filter(r=>!r.afterObserved)
+ const missingCount=hasBefore||hasAfter?rows.filter(r=>!r.beforeObserved||(hasAfter&&!r.afterObserved)).length:0
+ const fixedRows=rows.filter(r=>r.status==='fixed')
+ const unchangedRows=rows.filter(r=>r.status==='unchanged-pass')
+ const passedCount=rows.filter(r=>r.passed).length
+ const regressedRows=rows.filter(r=>r.status==='regressed')
+ const failingRows=rows.filter(r=>r.status==='still-failing'||r.status==='changed-mismatch')
+ const verifiedFix=hasBefore&&hasAfter&&completeCount===rows.length&&passedCount===rows.length&&fixedRows.length>0
+ let overallStatus='idle'
+ let summary='Try the baskets in the store, then capture your before-fix receipts before editing pricing.mjs.'
+ if(hasBefore&&!hasAfter){
+  const baselineMismatch=rows.filter(r=>r.status==='baseline-mismatch')
+  if(beforeCount===rows.length){
+   overallStatus='baseline-ready'
+   summary='Before-fix baseline captured ('+beforeCount+' / '+rows.length+' baskets'+(baselineMismatch.length?'; mismatch at '+baselineMismatch.map(r=>r.label).join(', '):'')+'). Edit pricing.mjs, click Reload store, try all three baskets again, then capture after-fix receipts.'
+  }else{
+   overallStatus='baseline-partial'
+   summary='Partial before-fix baseline captured ('+beforeCount+' / '+rows.length+' baskets; missing '+missingBefore.map(r=>r.label).join(', ')+'). Untried baskets are marked missing and will not count as passing.'
+  }
+ }else if(hasAfter){
+  if(verifiedFix){
+   overallStatus='verified'
+   const fixedText=fixedRows.map(r=>r.label+' changed from '+money(r.before)+' to '+money(r.after)).join(', ')
+   const controlText=unchangedRows.length===2
+    ?'both controls ('+unchangedRows.map(r=>r.label).join(', ')+') unchanged'
+    :unchangedRows.length>0
+     ?'control'+(unchangedRows.length===1?' ':'s ')+'('+unchangedRows.map(r=>r.label).join(', ')+') unchanged'
+     :''
+   summary='Fix verified ('+passedCount+' / '+rows.length+'): '+fixedText+(controlText?' with '+controlText:'')+'.'
+  }else if(completeCount<rows.length){
+   overallStatus='incomplete'
+   const gaps=[]
+   if(missingBefore.length)gaps.push('missing before-fix for '+missingBefore.map(r=>r.label).join(', '))
+   if(missingAfter.length)gaps.push('missing after-fix for '+missingAfter.map(r=>r.label).join(', '))
+   if(regressedRows.length)gaps.push('regression at '+regressedRows.map(r=>r.label).join(', '))
+   if(failingRows.length)gaps.push('mismatch remains at '+failingRows.map(r=>r.label).join(', '))
+   const fixedDetail=fixedRows.length
+    ?' '+fixedRows.map(r=>r.label+' changed from '+money(r.before)+' to '+money(r.after)).join(', ')+', but untried baskets are marked missing and do not count as passing.'
+    :' Untried baskets are marked missing and do not count as passing.'
+   summary='Incomplete comparison ('+passedCount+' / '+rows.length+' verified; '+gaps.join('; ')+').'+fixedDetail
+  }else if(regressedRows.length>0){
+   overallStatus='regressed'
+   summary='Regression detected ('+passedCount+' / '+rows.length+' match promise after reload): '+regressedRows.map(r=>r.label).join(', ')+' regressed. Recheck the shipping boundary in pricing.mjs.'
+  }else if(failingRows.length>0){
+   overallStatus='mismatch'
+   summary='Fix not verified ('+passedCount+' / '+rows.length+' match promise after reload): mismatch remains at '+failingRows.map(r=>r.label).join(', ')+'. Save your fix in pricing.mjs, reload the store and recapture.'
+  }else{
+   overallStatus='no-baseline-defect'
+   summary='No change to verify ('+passedCount+' / '+rows.length+' matched the shipping promise before and after; no before-fix mismatch was captured).'
+  }
+ }
+ return {
+  rows,
+  hasBefore,
+  hasAfter,
+  beforeCount,
+  afterCount,
+  completeCount,
+  missingBeforeCount:hasBefore?missingBefore.length:0,
+  missingAfterCount:hasAfter?missingAfter.length:0,
+  missingCount,
+  fixedCount:fixedRows.length,
+  unchangedPassCount:unchangedRows.length,
+  passedCount,
+  regressedCount:regressedRows.length,
+  stillFailingCount:failingRows.length,
+  verifiedFix,
+  overallStatus,
+  summary
+ }
+}
+
 export function storefront(code){
  return `<article class="storeLesson">
  <div class="between"><h2>1. Reproduce the complaint</h2><a href="./storefront/index.html" target="_blank" rel="noopener">Full store ↗</a></div>
@@ -162,6 +330,40 @@ export function storefront(code){
   </form>
  </section>
  <div id="basketEvidence" aria-label="Live basket readings"></div>
+ <section class="comparePanel" aria-labelledby="compareHeading">
+  <div class="between">
+   <h3 id="compareHeading">Compare before and after a fix</h3>
+   <span id="compareStage" class="predictRule">Step 1: Try baskets, then capture before-fix receipts</span>
+  </div>
+  <div class="compareActions">
+   <button type="button" id="captureBefore">Capture before-fix receipts</button>
+   <button type="button" id="captureAfter">Capture after-fix receipts</button>
+   <button type="button" id="clearComparison">Clear comparison</button>
+  </div>
+  <p id="compareSummary" role="status" aria-live="polite">Try the baskets in the store, then capture your before-fix receipts before editing pricing.mjs.</p>
+  <div class="compareTableWrap">
+   <table class="compareTable" aria-describedby="compareSummary">
+    <thead>
+     <tr>
+      <th scope="col">Basket</th>
+      <th scope="col">Expected</th>
+      <th scope="col">Before fix</th>
+      <th scope="col">After fix</th>
+      <th scope="col">Result</th>
+     </tr>
+    </thead>
+    <tbody>${BASKETS.map(b=>`
+     <tr id="compareRow${b.subtotal}" data-state="idle">
+      <th scope="row">${b.label}</th>
+      <td>${money(b.promised)}</td>
+      <td id="compareBefore${b.subtotal}">Not captured</td>
+      <td id="compareAfter${b.subtotal}">Not captured</td>
+      <td id="compareStatus${b.subtotal}">Waiting for baseline</td>
+     </tr>`).join('')}
+    </tbody>
+   </table>
+  </div>
+ </section>
  <div class="between"><p id="shopStatus" role="status">Opening the store…</p><button id="reloadShop" type="button">Reload store ↻</button></div>
  <iframe id="shopFrame" title="Field Supply shopping cart"></iframe>
  <div class="storeSteps">
@@ -171,7 +373,7 @@ export function storefront(code){
  ${code('node --test pricing.test.mjs',true)}
  <p>Why can the $10 starter pass? Add checks for 4999, 5000 and 5001 cents. Rerun before changing the pricing rule.</p></div>
  <div><h2>3. Verify the receipt</h2>
- <p>Use the failing assertion to find the extra fee. Edit the comparison in <b>pricing.mjs</b>, save and run the same command again. Reload the store above and repeat the three baskets.</p>
+ <p>Use the failing assertion to find the extra fee. Edit the comparison in <b>pricing.mjs</b>, save and run the same command again. Reload the store above, repeat the three baskets and capture after-fix receipts to confirm $55.00 becomes $50.00 while both controls stay unchanged.</p>
  <details><summary>Need a hint?</summary><p>Compare the fee with the total. Which input distinguishes a strict cutoff from an inclusive one? Open <b>solution.md</b> in the same folder for the worked test.</p></details>
  <p>What does the real receipt show that a unit test of the pricing function cannot?</p></div>
  </div>
@@ -186,9 +388,101 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
  const form=doc.getElementById('predictionForm')
  const resetBtn=doc.getElementById('resetPredictions')
  const summaryEl=doc.getElementById('predictionSummary')
+ const captureBeforeBtn=doc.getElementById('captureBefore')
+ const captureAfterBtn=doc.getElementById('captureAfter')
+ const clearCompareBtn=doc.getElementById('clearComparison')
+ const compareStageEl=doc.getElementById('compareStage')
+ const compareSummaryEl=doc.getElementById('compareSummary')
  const promises=new Map(BASKETS.map(b=>[b.subtotal,b.promised]))
  const observed=new Map()
  let checked=false
+ let loadGeneration=0
+ let beforeCapture=null
+ let afterCapture=null
+
+ function rowStateName(rowStatus){
+  if(rowStatus==='fixed')return 'fixed'
+  if(rowStatus==='unchanged-pass')return 'unchanged'
+  if(rowStatus==='missing'||rowStatus==='missing-before'||rowStatus==='missing-after')return 'missing'
+  if(rowStatus==='regressed'||rowStatus==='still-failing'||rowStatus==='changed-mismatch')return 'mismatch'
+  if(rowStatus==='baseline-mismatch')return 'baseline-mismatch'
+  if(rowStatus==='baseline-match')return 'baseline'
+  return 'idle'
+ }
+
+ function rowResultClass(rowStatus){
+  if(rowStatus==='fixed'||rowStatus==='unchanged-pass')return 'match'
+  if(rowStatus==='missing'||rowStatus==='missing-before'||rowStatus==='missing-after'||rowStatus==='baseline-mismatch')return 'predictMismatch'
+  if(rowStatus==='regressed'||rowStatus==='still-failing'||rowStatus==='changed-mismatch')return 'miss'
+  return 'predictDetail'
+ }
+
+ function updateCompareStage(){
+  if(!compareStageEl)return
+  if(!beforeCapture){
+   compareStageEl.textContent=observed.size>0
+    ?'Live readings: '+observed.size+' / '+BASKETS.length+' ready for before-fix capture'
+    :'Step 1: Try baskets, then capture before-fix receipts'
+   return
+  }
+  if(loadGeneration<=beforeCapture.generation){
+   compareStageEl.textContent='Baseline saved ('+beforeCapture.receipts.size+' / '+BASKETS.length+') · Reload store after fixing pricing.mjs'
+   return
+  }
+  if(!afterCapture){
+   compareStageEl.textContent=observed.size>0
+    ?'Store reloaded · '+observed.size+' / '+BASKETS.length+' fresh reading'+(observed.size===1?'':'s')+' ready for after-fix capture'
+    :'Store reloaded · Try baskets to collect fresh after-fix receipts'
+   return
+  }
+  if(afterCapture.generation<loadGeneration){
+   compareStageEl.textContent=observed.size>0
+    ?'Store reloaded · '+observed.size+' / '+BASKETS.length+' fresh reading'+(observed.size===1?'':'s')+' ready to recapture after-fix'
+    :'Store reloaded · Try baskets before recapturing after-fix receipts'
+   return
+  }
+  compareStageEl.textContent='Before ('+beforeCapture.receipts.size+' / '+BASKETS.length+') vs After ('+afterCapture.receipts.size+' / '+BASKETS.length+') captured'
+ }
+
+ function renderComparison({notice='',noticeClass=''}={}){
+  const report=compareReceiptRuns(beforeCapture?.receipts??null,afterCapture?.receipts??null)
+  for(const row of report.rows){
+   const tr=doc.getElementById('compareRow'+row.subtotal)
+   const beforeCell=doc.getElementById('compareBefore'+row.subtotal)
+   const afterCell=doc.getElementById('compareAfter'+row.subtotal)
+   const statusCell=doc.getElementById('compareStatus'+row.subtotal)
+   if(tr)tr.dataset.state=rowStateName(row.status)
+   if(beforeCell){
+    beforeCell.textContent=row.beforeText
+    beforeCell.className=row.status==='missing'||row.status==='missing-before'?'predictMismatch':row.status==='baseline-mismatch'?'miss':''
+   }
+   if(afterCell){
+    afterCell.textContent=row.afterText
+    afterCell.className=row.status==='missing'||row.status==='missing-after'?'predictMismatch':row.status==='fixed'||row.status==='unchanged-pass'?'match':row.status==='regressed'||row.status==='still-failing'||row.status==='changed-mismatch'?'miss':''
+   }
+   if(statusCell){
+    statusCell.textContent=row.resultText
+    statusCell.className=rowResultClass(row.status)
+   }
+  }
+  if(compareSummaryEl){
+   if(notice){
+    compareSummaryEl.textContent=notice
+    compareSummaryEl.className=noticeClass||'predictError'
+   }else{
+    compareSummaryEl.textContent=report.summary
+    compareSummaryEl.className=report.overallStatus==='verified'
+     ?'match'
+     :report.overallStatus==='regressed'||report.overallStatus==='mismatch'
+      ?'miss'
+      :report.overallStatus==='incomplete'||report.overallStatus==='baseline-partial'||report.overallStatus==='no-baseline-defect'
+       ?'predictMismatch'
+       :'predictDetail'
+   }
+  }
+  updateCompareStage()
+  return report
+ }
 
  function renderPredictions({focusInvalid=false}={}){
   if(!form||!summaryEl)return null
@@ -281,7 +575,60 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   }
  }
 
+ if(captureBeforeBtn){
+  captureBeforeBtn.onclick=()=>{
+   if(observed.size===0){
+    renderComparison({
+     notice:'No basket receipts observed yet. Try at least one basket in the store before capturing before-fix receipts.',
+     noticeClass:'predictError'
+    })
+    return
+   }
+   beforeCapture={receipts:new Map(observed),generation:loadGeneration}
+   afterCapture=null
+   renderComparison()
+  }
+ }
+
+ if(captureAfterBtn){
+  captureAfterBtn.onclick=()=>{
+   if(!beforeCapture){
+    renderComparison({
+     notice:'Capture before-fix receipts first, then reload the store and try the baskets again.',
+     noticeClass:'predictError'
+    })
+    return
+   }
+   if(loadGeneration<=beforeCapture.generation){
+    renderComparison({
+     notice:'Reload the store after your fix and observe fresh basket totals before capturing after-fix receipts.',
+     noticeClass:'predictError'
+    })
+    return
+   }
+   if(observed.size===0){
+    renderComparison({
+     notice:'No fresh basket receipts observed since reloading the store. Try the baskets in the store first.',
+     noticeClass:'predictError'
+    })
+    return
+   }
+   afterCapture={receipts:new Map(observed),generation:loadGeneration}
+   renderComparison()
+  }
+ }
+
+ if(clearCompareBtn){
+  clearCompareBtn.onclick=()=>{
+   beforeCapture=null
+   afterCapture=null
+   renderComparison({notice:'Comparison cleared.',noticeClass:'predictDetail'})
+  }
+ }
+
  function load(){
+  loadGeneration+=1
+  const currentGeneration=loadGeneration
   observed.clear()
   evidence.replaceChildren()
   for(const [price] of promises){
@@ -291,6 +638,14 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
    evidence.append(item)
   }
   if(checked)renderPredictions()
+  if(beforeCapture&&!afterCapture){
+   renderComparison({
+    notice:'Store reloaded. Before-fix baseline kept ('+beforeCapture.receipts.size+' / '+BASKETS.length+' baskets) — try the baskets again, then capture after-fix receipts.',
+    noticeClass:'predictDetail'
+   })
+  }else{
+   renderComparison()
+  }
   if(loc.protocol==='file:'){
    frame.hidden=true
    status.textContent='Store modules need the local website served over HTTP. Opening the HTML file directly cannot run the shop.'
@@ -298,7 +653,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   }
   status.textContent='Opening the store…'
   frame.onload=()=>{
-   if(!frame.isConnected)return
+   if(!frame.isConnected||currentGeneration!==loadGeneration)return
    const shop=frame.contentDocument
    const cart=shop?.getElementById('bag-panel')
    if(!cart?.dataset.quote){
@@ -306,7 +661,11 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
     return
    }
    function update(){
-    const {subtotal,total}=JSON.parse(cart.dataset.quote)
+    if(!frame.isConnected||currentGeneration!==loadGeneration)return
+    let parsed
+    try{parsed=JSON.parse(cart.dataset.quote)}
+    catch{status.textContent='Check the pricing error in the store.';return}
+    const {subtotal,total}=parsed
     if(!Number.isInteger(total)){status.textContent='Check the pricing error in the store.';return}
     const expected=promises.get(subtotal)
     status.textContent='Basket '+money(subtotal)+' · Store total '+money(total)
@@ -317,6 +676,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
     item.textContent=money(subtotal)+' → '+money(total)+(expected===total?' ✓':' ≠ '+money(expected))
     status.textContent+=expected===total?' · Matches the rule':' · Expected '+money(expected)
     if(checked)renderPredictions()
+    updateCompareStage()
    }
    new Observer(update).observe(cart,{attributes:true,attributeFilter:['data-quote']})
    update()

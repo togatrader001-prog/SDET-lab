@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {BASKETS,parseDollarInput,gradePrediction,gradeAllPredictions,storefront,connectStore} from '../src/storefront.js'
+import {registerHooks} from 'node:module'
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {BASKETS,parseDollarInput,gradePrediction,gradeAllPredictions,compareReceiptRuns,storefront,connectStore} from '../src/storefront.js'
+import {savedProgress} from '../src/progress.js'
 import {quote} from '../docs/storefront/pricing.mjs'
 
 function createElement(tag,doc){
@@ -70,13 +76,25 @@ function createHarness({protocol='http:'}={}){
  const form=register('predictionForm','form')
  const resetBtn=register('resetPredictions','button')
  const summaryEl=register('predictionSummary','p')
+ const captureBeforeBtn=register('captureBefore','button')
+ const captureAfterBtn=register('captureAfter','button')
+ const clearCompareBtn=register('clearComparison','button')
+ const compareStageEl=register('compareStage','span')
+ const compareSummaryEl=register('compareSummary','p')
  const cards=new Map(),inputs=new Map(),notes=new Map()
+ const compareRows=new Map(),compareBefore=new Map(),compareAfter=new Map(),compareStatus=new Map()
  for(const b of BASKETS){
   const card=register('predictCard'+b.subtotal,'div')
   card.dataset.state='idle'
   cards.set(b.subtotal,card)
   inputs.set(b.subtotal,register('predict'+b.subtotal,'input'))
   notes.set(b.subtotal,register('predictNote'+b.subtotal,'p'))
+  const row=register('compareRow'+b.subtotal,'tr')
+  row.dataset.state='idle'
+  compareRows.set(b.subtotal,row)
+  compareBefore.set(b.subtotal,register('compareBefore'+b.subtotal,'td'))
+  compareAfter.set(b.subtotal,register('compareAfter'+b.subtotal,'td'))
+  compareStatus.set(b.subtotal,register('compareStatus'+b.subtotal,'td'))
  }
  const cart={dataset:{}}
  frame.contentDocument={getElementById:id=>id==='bag-panel'?cart:null}
@@ -87,7 +105,11 @@ function createHarness({protocol='http:'}={}){
   trigger(){this.cb()}
  }
  connectStore({doc,loc:{protocol},Observer:FakeObserver})
- return {doc,frame,status,evidence,reloadShop,form,resetBtn,summaryEl,cards,inputs,notes,cart,observers}
+ return {
+  doc,frame,status,evidence,reloadShop,form,resetBtn,summaryEl,cards,inputs,notes,
+  captureBeforeBtn,captureAfterBtn,clearCompareBtn,compareStageEl,compareSummaryEl,
+  compareRows,compareBefore,compareAfter,compareStatus,cart,observers
+ }
 }
 
 test('storefront markup exposes accessible prediction inputs alongside existing live evidence and navigation',()=>{
@@ -269,4 +291,404 @@ test('rejects blank and malformed inputs with aria-invalid, focus, and visible f
   assert.equal(h.notes.get(b.subtotal).textContent,'')
  }
  assert.equal(h.summaryEl.textContent,'Predictions cleared.')
+})
+
+test('storefront markup exposes accessible before/after comparison controls and semantic table',()=>{
+ const html=storefront(s=>`<pre>${s}</pre>`)
+ assert.match(html,/class="comparePanel"[^>]*aria-labelledby="compareHeading"/)
+ assert.match(html,/id="compareHeading"/)
+ assert.match(html,/id="compareStage"/)
+ assert.match(html,/id="captureBefore"/)
+ assert.match(html,/id="captureAfter"/)
+ assert.match(html,/id="clearComparison"/)
+ assert.match(html,/id="compareSummary"[^>]*role="status"[^>]*aria-live="polite"/)
+ assert.match(html,/<table class="compareTable"[^>]*aria-describedby="compareSummary"/)
+ assert.match(html,/<th scope="col">Before fix<\/th>/)
+ assert.match(html,/<th scope="col">After fix<\/th>/)
+ for(const sub of [4999,5000,5001]){
+  assert.match(html,new RegExp(`id="compareRow${sub}"`))
+  assert.match(html,new RegExp(`id="compareBefore${sub}"`))
+  assert.match(html,new RegExp(`id="compareAfter${sub}"`))
+  assert.match(html,new RegExp(`id="compareStatus${sub}"`))
+ }
+})
+
+test('compareReceiptRuns verifies $55 to $50 fix with controls unchanged and never counts untried baskets as passing',()=>{
+ // Full before/after: $55 -> $50 fixed, both controls unchanged
+ const verified=compareReceiptRuns(
+  new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  new Map([[4999,5499],[5000,5000],[5001,5001]])
+ )
+ assert.equal(verified.verifiedFix,true)
+ assert.equal(verified.overallStatus,'verified')
+ assert.equal(verified.passedCount,3)
+ assert.equal(verified.fixedCount,1)
+ assert.equal(verified.unchangedPassCount,2)
+ assert.equal(verified.rows[0].status,'unchanged-pass')
+ assert.equal(verified.rows[1].status,'fixed')
+ assert.equal(verified.rows[1].delta,-500)
+ assert.equal(verified.rows[2].status,'unchanged-pass')
+ assert.match(verified.rows[1].resultText,/Fixed \(\$55\.00 → \$50\.00\)/)
+ assert.match(verified.summary,/\$50\.00 changed from \$55\.00 to \$50\.00/)
+ assert.match(verified.summary,/both controls \(\$49\.99, \$50\.01\) unchanged/)
+
+ // Partial after-fix observation: only $50 tried after reload -> untried controls MUST NOT pass
+ const partialAfter=compareReceiptRuns(
+  new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  new Map([[5000,5000]])
+ )
+ assert.equal(partialAfter.verifiedFix,false)
+ assert.equal(partialAfter.overallStatus,'incomplete')
+ assert.equal(partialAfter.passedCount,1)
+ assert.equal(partialAfter.missingAfterCount,2)
+ assert.equal(partialAfter.rows[0].status,'missing-after')
+ assert.equal(partialAfter.rows[0].passed,false)
+ assert.match(partialAfter.rows[0].afterText,/Missing/i)
+ assert.equal(partialAfter.rows[1].status,'fixed')
+ assert.equal(partialAfter.rows[1].passed,true)
+ assert.equal(partialAfter.rows[2].status,'missing-after')
+ assert.equal(partialAfter.rows[2].passed,false)
+ assert.match(partialAfter.summary,/Incomplete comparison/i)
+ assert.match(partialAfter.summary,/\$49\.99, \$50\.01/)
+ assert.match(partialAfter.summary,/do not count as passing/i)
+
+ // Partial before-fix observation: only $50 tried before reload -> untried controls MUST NOT pass
+ const partialBefore=compareReceiptRuns(
+  new Map([[5000,5500]]),
+  new Map([[4999,5499],[5000,5000],[5001,5001]])
+ )
+ assert.equal(partialBefore.verifiedFix,false)
+ assert.equal(partialBefore.overallStatus,'incomplete')
+ assert.equal(partialBefore.passedCount,1)
+ assert.equal(partialBefore.missingBeforeCount,2)
+ assert.equal(partialBefore.rows[0].status,'missing-before')
+ assert.equal(partialBefore.rows[0].passed,false)
+ assert.equal(partialBefore.rows[2].status,'missing-before')
+ assert.equal(partialBefore.rows[2].passed,false)
+
+ // Unfixed reload: $50 still $55
+ const stillBuggy=compareReceiptRuns(
+  new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  new Map([[4999,5499],[5000,5500],[5001,5001]])
+ )
+ assert.equal(stillBuggy.verifiedFix,false)
+ assert.equal(stillBuggy.overallStatus,'mismatch')
+ assert.equal(stillBuggy.rows[1].status,'still-failing')
+ assert.equal(stillBuggy.rows[1].passed,false)
+
+ // Regression in a control basket ($49.99 drops shipping)
+ const regressed=compareReceiptRuns(
+  new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  new Map([[4999,4999],[5000,5000],[5001,5001]])
+ )
+ assert.equal(regressed.verifiedFix,false)
+ assert.equal(regressed.overallStatus,'regressed')
+ assert.equal(regressed.regressedCount,1)
+ assert.equal(regressed.rows[0].status,'regressed')
+ assert.equal(regressed.rows[0].passed,false)
+ assert.match(regressed.summary,/Regression detected.*\$49\.99/)
+})
+
+test('interactive storefront keeps baseline across reload, requires fresh evidence, handles partial runs, and verifies isolated corrected fixture',async()=>{
+ // Build an isolated corrected copy of docs/storefront/pricing.mjs without modifying the starter
+ const tempDir=mkdtempSync(join(tmpdir(),'sdet-s02-fixture-'))
+ let fixedQuote
+ try{
+  const starterSource=readFileSync(new URL('../docs/storefront/pricing.mjs',import.meta.url),'utf8')
+  const fixedSource=starterSource.replace('subtotalCents > FREE_SHIPPING_THRESHOLD_CENTS','subtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS')
+  assert.notEqual(fixedSource,starterSource,'fixture must apply the single boundary comparison fix')
+  const fixedFile=join(tempDir,'pricing.fixed.mjs')
+  writeFileSync(fixedFile,fixedSource,'utf8')
+  ;({quote:fixedQuote}=await import(pathToFileURL(fixedFile).href))
+ }finally{
+  rmSync(tempDir,{recursive:true,force:true})
+ }
+
+ // Verify starter still has intentional defect while isolated fixture fixes only the $50.00 boundary
+ assert.equal(quote(4999).total,5499)
+ assert.equal(quote(5000).total,5500)
+ assert.equal(quote(5001).total,5001)
+ assert.equal(fixedQuote(4999).total,5499)
+ assert.equal(fixedQuote(5000).total,5000)
+ assert.equal(fixedQuote(5001).total,5001)
+
+ const h=createHarness()
+ // Keep S01 predictions active alongside S02 workflow
+ h.inputs.get(4999).value='$54.99'
+ h.inputs.get(5000).value='$50.00'
+ h.inputs.get(5001).value='$50.01'
+ h.form.onsubmit({preventDefault(){}})
+
+ // 1. Cannot capture before-fix or after-fix with zero observed readings
+ h.captureBeforeBtn.onclick()
+ assert.equal(h.compareSummaryEl.className,'predictError')
+ assert.match(h.compareSummaryEl.textContent,/No basket receipts observed yet/i)
+ assert.equal(h.compareBefore.get(5000).textContent,'Not captured')
+
+ h.captureAfterBtn.onclick()
+ assert.equal(h.compareSummaryEl.className,'predictError')
+ assert.match(h.compareSummaryEl.textContent,/Capture before-fix receipts first/i)
+
+ // 2. Observe all three baskets in the defective starter store
+ h.cart.dataset.quote=JSON.stringify(quote(5000))
+ h.frame.onload()
+ h.cart.dataset.quote=JSON.stringify(quote(4999))
+ h.observers.at(-1).trigger()
+ h.cart.dataset.quote=JSON.stringify(quote(5001))
+ h.observers.at(-1).trigger()
+
+ // Readings are live only until the learner explicitly captures the baseline
+ assert.equal(h.compareBefore.get(5000).textContent,'Not captured')
+ assert.match(h.compareStageEl.textContent,/3 \/ 3 ready for before-fix capture/i)
+
+ // 3. Explicitly capture before-fix baseline
+ h.captureBeforeBtn.onclick()
+ assert.equal(h.compareBefore.get(4999).textContent,'$54.99 (matches)')
+ assert.equal(h.compareBefore.get(5000).textContent,'$55.00 (mismatch)')
+ assert.equal(h.compareBefore.get(5001).textContent,'$50.01 (matches)')
+ assert.equal(h.compareRows.get(5000).dataset.state,'baseline-mismatch')
+ assert.match(h.compareSummaryEl.textContent,/Before-fix baseline captured/i)
+
+ // 4. Require fresh evidence: capturing after-fix before reload is rejected
+ h.captureAfterBtn.onclick()
+ assert.equal(h.compareSummaryEl.className,'predictError')
+ assert.match(h.compareSummaryEl.textContent,/Reload the store/i)
+ assert.equal(h.compareAfter.get(5000).textContent,'Not captured')
+
+ // 5. Reload store -> baseline survives, live evidence resets, stale observer ignored
+ const preReloadObserver=h.observers.at(-1)
+ h.reloadShop.onclick()
+ assert.equal(h.doc.getElementById('basket5000').textContent,'$50.00 · Try basket')
+ assert.equal(h.compareBefore.get(4999).textContent,'$54.99 (matches)')
+ assert.equal(h.compareBefore.get(5000).textContent,'$55.00 (mismatch)')
+ assert.equal(h.compareBefore.get(5001).textContent,'$50.01 (matches)')
+ assert.match(h.compareSummaryEl.textContent,/Before-fix baseline kept/i)
+
+ // Stale mutation from pre-reload iframe must NOT count as fresh evidence
+ h.cart.dataset.quote=JSON.stringify(fixedQuote(5000))
+ preReloadObserver.trigger()
+ h.captureAfterBtn.onclick()
+ assert.equal(h.compareSummaryEl.className,'predictError')
+ assert.match(h.compareSummaryEl.textContent,/No fresh basket receipts observed/i)
+ assert.equal(h.compareAfter.get(5000).textContent,'Not captured')
+
+ // 6. Reloaded store loads corrected fixture with default $50.00 basket only -> partial capture
+ h.cart.dataset.quote=JSON.stringify(fixedQuote(5000))
+ h.frame.onload()
+ h.captureAfterBtn.onclick()
+ assert.equal(h.compareRows.get(5000).dataset.state,'fixed')
+ assert.equal(h.compareStatus.get(5000).textContent,'Fixed ($55.00 → $50.00)')
+ assert.equal(h.compareRows.get(4999).dataset.state,'missing')
+ assert.equal(h.compareAfter.get(4999).textContent,'Missing (not observed)')
+ assert.equal(h.compareRows.get(5001).dataset.state,'missing')
+ assert.equal(h.compareAfter.get(5001).textContent,'Missing (not observed)')
+ assert.equal(h.compareSummaryEl.className,'predictMismatch')
+ assert.match(h.compareSummaryEl.textContent,/Incomplete comparison.*1 \/ 3 verified/i)
+ assert.match(h.compareSummaryEl.textContent,/do not count as passing/i)
+
+ // 7. Observe both control baskets in the reloaded corrected store and recapture after-fix
+ h.cart.dataset.quote=JSON.stringify(fixedQuote(4999))
+ h.observers.at(-1).trigger()
+ h.cart.dataset.quote=JSON.stringify(fixedQuote(5001))
+ h.observers.at(-1).trigger()
+ h.captureAfterBtn.onclick()
+
+ assert.equal(h.compareRows.get(4999).dataset.state,'unchanged')
+ assert.equal(h.compareRows.get(5000).dataset.state,'fixed')
+ assert.equal(h.compareRows.get(5001).dataset.state,'unchanged')
+ assert.equal(h.compareBefore.get(5000).textContent,'$55.00')
+ assert.equal(h.compareAfter.get(5000).textContent,'$50.00')
+ assert.equal(h.compareStatus.get(4999).textContent,'Control unchanged ($54.99)')
+ assert.equal(h.compareStatus.get(5000).textContent,'Fixed ($55.00 → $50.00)')
+ assert.equal(h.compareStatus.get(5001).textContent,'Control unchanged ($50.01)')
+ assert.equal(h.compareSummaryEl.className,'match')
+ assert.match(h.compareSummaryEl.textContent,/Fix verified \(3 \/ 3\): \$50\.00 changed from \$55\.00 to \$50\.00 with both controls \(\$49\.99, \$50\.01\) unchanged\./)
+
+ // S01 predictions also reflect the fixed store totals
+ assert.equal(h.cards.get(5000).dataset.state,'correct')
+ assert.match(h.summaryEl.textContent,/all observed store totals agree/i)
+
+ // 8. Clearing comparison resets comparison only and keeps S01 inputs intact
+ h.clearCompareBtn.onclick()
+ assert.equal(h.compareBefore.get(5000).textContent,'Not captured')
+ assert.equal(h.compareAfter.get(5000).textContent,'Not captured')
+ assert.equal(h.compareRows.get(5000).dataset.state,'idle')
+ assert.equal(h.compareSummaryEl.textContent,'Comparison cleared.')
+ assert.equal(h.inputs.get(5000).value,'$50.00')
+})
+
+test('integrated course preserves lesson navigation and synthetic saved progress across Storefront before/after usage',async()=>{
+ const lessonIds=['01-checkout','02-worker','03-vitest','04-price-range','05-stubs']
+ const initialEntries={
+  'sdet-course-v1:last':'0-1',
+  'sdet-course-v1:0-0':'1',
+  'sdet-course-v1:0-1':'1',
+  'sdet-course-v1:1-0':'1',
+  'sdet-course-v1:1-1':'1',
+  'sdet-course-v1:1-2':'1',
+  'sdet-course-v1:notes0':'Synthetic learner note for Lesson 01',
+  'sdet-course-v1:response0':'Boundary check catches the $50 defect.',
+  'sdet-lab:1:01-checkout':'["synthetic test","synthetic source","notes","11000"]'
+ }
+ const store=new Map(Object.entries(initialEntries))
+ const fakeStorage={
+  getItem:k=>store.has(k)?store.get(k):null,
+  setItem:(k,v)=>{store.set(k,String(v))}
+ }
+
+ const listeners=new Map()
+ const fakeLocation={hash:'#lesson-1-store',protocol:'http:'}
+ const byId=new Map()
+ const makeNode=(tag,id='')=>{
+  const node=createElement(tag,{_byId:byId,activeElement:null})
+  node.id=id
+  node.parentNode=null
+  node.options=[]
+  node.checked=false
+  node._html=''
+  node.querySelectorAll=selector=>{
+   if(selector==='.routeList span')return node._routeSpans||[]
+   if(selector==='.phase span')return node._phaseSpans||[]
+   if(selector==='.copyCmd')return []
+   return []
+  }
+  node.querySelector=()=>null
+  node.closest=()=>null
+  if(id)byId.set(id,node)
+  return node
+ }
+
+ const cart={dataset:{}}
+ const doc={
+  _byId:byId,
+  activeElement:null,
+  body:{append(n){n.parentNode=doc.body}},
+  createElement(tag){return makeNode(tag)},
+  getElementById(id){return byId.get(id)||null}
+ }
+
+ const course=makeNode('div','course')
+ const bench=makeNode('div','bench')
+ bench.parentNode=doc.body
+ makeNode('button','help')
+ makeNode('button','notes')
+ makeNode('div','detail')
+ makeNode('div','reader')
+ makeNode('div','workspace')
+
+ Object.defineProperty(course,'innerHTML',{
+  get(){return course._html},
+  set(html){
+   course._html=String(html)
+   // Rebuild dynamic elements referenced by startCourse + storefront from the rendered HTML
+   for(const key of [...byId.keys()]){
+    if(!['course','bench','help','notes','detail','reader','workspace'].includes(key))byId.delete(key)
+   }
+   for(const match of course._html.matchAll(/<([a-z0-9]+)\b[^>]*\bid="([^"]+)"/gi)){
+    const [,tag,id]=match
+    const el=makeNode(tag,id)
+    if(id==='shopFrame')el.contentDocument={getElementById:cid=>cid==='bag-panel'?cart:null}
+    if(id==='lessonSelect'){
+     el.options=Array.from(course._html.matchAll(/<option[^>]*>([^<]*)<\/option>/g),m=>({textContent:m[1]}))
+    }
+   }
+   course._routeSpans=Array.from({length:5},()=>makeNode('span'))
+   course._phaseSpans=Array.from({length:4},()=>makeNode('span'))
+  }
+ })
+
+ const observers=[]
+ class FakeObserver{
+  constructor(cb){this.cb=cb;observers.push(this)}
+  observe(){}
+  trigger(){this.cb()}
+ }
+
+ const prevGlobals={
+  document:globalThis.document,
+  window:globalThis.window,
+  location:globalThis.location,
+  localStorage:globalThis.localStorage,
+  innerWidth:globalThis.innerWidth,
+  scrollTo:globalThis.scrollTo,
+  MutationObserver:globalThis.MutationObserver,
+  STARTERS:globalThis.STARTERS
+ }
+ const hooks=registerHooks({
+  resolve(specifier,context,nextResolve){
+   if(specifier==='@codemirror/lang-javascript'||specifier==='@lezer/highlight'){
+    return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(
+     specifier==='@codemirror/lang-javascript'
+      ?'export const javascriptLanguage={parser:{parse:()=>({})}};'
+      :'export const tags={keyword:1,string:2,number:3,paren:4,brace:5,squareBracket:6};export const tagHighlighter=()=>({});export const highlightTree=()=>{};'
+    )}
+   }
+   return nextResolve(specifier,context)
+  }
+ })
+ try{
+  globalThis.document=doc
+  globalThis.location=fakeLocation
+  globalThis.localStorage=fakeStorage
+  globalThis.innerWidth=1200
+  globalThis.scrollTo=()=>{}
+  globalThis.MutationObserver=FakeObserver
+  globalThis.STARTERS=lessonIds.map(id=>({id,answer:'```js\n// sample\n```'}))
+  globalThis.window={
+   addEventListener(type,fn){listeners.set(type,fn)}
+  }
+
+  const {startCourse}=await import('../src/course.js')
+  startCourse({modal:()=>{},open:()=>{}})
+
+  // Storefront renders with preserved course progress (Lesson 02 completed = 1 / 5 done)
+  assert.equal(doc.getElementById('total').textContent,'1 / 5 done')
+  assert.equal(doc.getElementById('persist').textContent,'1 / 5 done here')
+  assert.match(course.innerHTML,/href="#lesson-1-2"/)
+  assert.match(course.innerHTML,/href="#lesson-1-3"/)
+  assert.match(course.innerHTML,/id="captureBefore"/)
+  assert.match(course.innerHTML,/id="captureAfter"/)
+
+  // Run S02 capture + reload inside the integrated course
+  cart.dataset.quote=JSON.stringify(quote(5000))
+  doc.getElementById('shopFrame').onload()
+  doc.getElementById('captureBefore').onclick()
+  assert.equal(doc.getElementById('compareBefore5000').textContent,'$55.00 (mismatch)')
+  doc.getElementById('reloadShop').onclick()
+  assert.equal(doc.getElementById('compareBefore5000').textContent,'$55.00 (mismatch)')
+
+  // Visiting Storefront and using S02 MUST NOT alter saved progress or last lesson
+  const duringStore=savedProgress(fakeStorage,lessonIds)
+  assert.deepEqual(duringStore.entries,initialEntries)
+
+  // Navigate to Lesson 01 Review (#lesson-1-3) -> response and progress preserved
+  fakeLocation.hash='#lesson-1-3'
+  listeners.get('hashchange')()
+  assert.equal(doc.getElementById('response').value,initialEntries['sdet-course-v1:response0'])
+  assert.equal(doc.getElementById('done').checked,false)
+  assert.equal(doc.getElementById('total').textContent,'1 / 5 done')
+  assert.equal(store.get('sdet-course-v1:last'),'0-2')
+
+  // Navigate to Lesson 02 Learn (#lesson-2-1) -> completed stage stays checked
+  fakeLocation.hash='#lesson-2-1'
+  listeners.get('hashchange')()
+  assert.equal(doc.getElementById('done').checked,true)
+  assert.equal(doc.getElementById('total').textContent,'1 / 5 done')
+  assert.equal(store.get('sdet-course-v1:last'),'1-0')
+  assert.equal(store.get('sdet-course-v1:notes0'),initialEntries['sdet-course-v1:notes0'])
+  assert.equal(store.get('sdet-lab:1:01-checkout'),initialEntries['sdet-lab:1:01-checkout'])
+
+  // Navigate back to Storefront -> still works cleanly and keeps last='1-0'
+  fakeLocation.hash='#lesson-1-store'
+  listeners.get('hashchange')()
+  assert.equal(store.get('sdet-course-v1:last'),'1-0')
+  assert.equal(doc.getElementById('total').textContent,'1 / 5 done')
+  assert.ok(doc.getElementById('captureBefore'))
+ }finally{
+  hooks.deregister()
+  for(const [k,v] of Object.entries(prevGlobals)){
+   if(v===undefined)delete globalThis[k]
+   else globalThis[k]=v
+  }
+ }
 })
