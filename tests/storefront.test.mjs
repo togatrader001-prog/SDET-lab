@@ -5,7 +5,7 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {BASKETS,parseDollarInput,gradePrediction,gradeAllPredictions,compareReceiptRuns,storefront,connectStore} from '../src/storefront.js'
+import {BASKETS,parseDollarInput,gradePrediction,gradeAllPredictions,compareReceiptRuns,buildBugReport,storefront,connectStore} from '../src/storefront.js'
 import {savedProgress} from '../src/progress.js'
 import {quote} from '../docs/storefront/pricing.mjs'
 
@@ -51,12 +51,22 @@ function createElement(tag,doc){
   focus(){
    doc.activeElement=this
    this.focused=true
+  },
+  selected:false,
+  selectionRange:null,
+  select(){
+   this.selected=true
+   this.selectionRange=[0,this.value.length]
+  },
+  setSelectionRange(start,end){
+   this.selected=true
+   this.selectionRange=[start,end]
   }
  }
  return el
 }
 
-function createHarness({protocol='http:'}={}){
+function createHarness({protocol='http:',clip}={}){
  const doc={
   _byId:new Map(),
   activeElement:null,
@@ -81,6 +91,12 @@ function createHarness({protocol='http:'}={}){
  const clearCompareBtn=register('clearComparison','button')
  const compareStageEl=register('compareStage','span')
  const compareSummaryEl=register('compareSummary','p')
+ const reportExplanationEl=register('reportExplanation','textarea')
+ const reportOutputEl=register('bugReportOutput','textarea')
+ const reportStatusEl=register('reportStatus','p')
+ const selectReportBtn=register('selectReport','button')
+ const copyReportBtn=register('copyReport','button')
+ const clearExplanationBtn=register('clearExplanation','button')
  const cards=new Map(),inputs=new Map(),notes=new Map()
  const compareRows=new Map(),compareBefore=new Map(),compareAfter=new Map(),compareStatus=new Map()
  for(const b of BASKETS){
@@ -104,11 +120,13 @@ function createHarness({protocol='http:'}={}){
   observe(target,opts){this.observed={target,opts}}
   trigger(){this.cb()}
  }
- connectStore({doc,loc:{protocol},Observer:FakeObserver})
+ connectStore({doc,loc:{protocol},Observer:FakeObserver,clip})
  return {
   doc,frame,status,evidence,reloadShop,form,resetBtn,summaryEl,cards,inputs,notes,
   captureBeforeBtn,captureAfterBtn,clearCompareBtn,compareStageEl,compareSummaryEl,
-  compareRows,compareBefore,compareAfter,compareStatus,cart,observers
+  compareRows,compareBefore,compareAfter,compareStatus,
+  reportExplanationEl,reportOutputEl,reportStatusEl,selectReportBtn,copyReportBtn,clearExplanationBtn,
+  cart,observers
  }
 }
 
@@ -648,16 +666,27 @@ test('integrated course preserves lesson navigation and synthetic saved progress
   assert.match(course.innerHTML,/href="#lesson-1-3"/)
   assert.match(course.innerHTML,/id="captureBefore"/)
   assert.match(course.innerHTML,/id="captureAfter"/)
+  assert.match(course.innerHTML,/id="reportExplanation"/)
+  assert.match(course.innerHTML,/id="bugReportOutput"/)
 
-  // Run S02 capture + reload inside the integrated course
+  // Run S02 capture + S03 bug report + reload inside the integrated course
   cart.dataset.quote=JSON.stringify(quote(5000))
   doc.getElementById('shopFrame').onload()
   doc.getElementById('captureBefore').onclick()
   assert.equal(doc.getElementById('compareBefore5000').textContent,'$55.00 (mismatch)')
+  const expEl=doc.getElementById('reportExplanation')
+  expEl.value='Synthetic explanation: $50.00 charged $5.00 shipping.'
+  expEl.oninput()
+  const reportEl=doc.getElementById('bugReportOutput')
+  assert.match(reportEl.value,/actual \$55\.00 \(5500 cents\)/)
+  assert.match(reportEl.value,/MISSING \(not observed\)/)
+  assert.match(reportEl.value,/Synthetic explanation: \$50\.00 charged \$5\.00 shipping\./)
   doc.getElementById('reloadShop').onclick()
   assert.equal(doc.getElementById('compareBefore5000').textContent,'$55.00 (mismatch)')
+  // Original baseline defect stays preserved in the bug report after reload
+  assert.match(reportEl.value,/actual \$55\.00 \(5500 cents\)/)
 
-  // Visiting Storefront and using S02 MUST NOT alter saved progress or last lesson
+  // Visiting Storefront and using S02/S03 MUST NOT alter saved progress or last lesson
   const duringStore=savedProgress(fakeStorage,lessonIds)
   assert.deepEqual(duringStore.entries,initialEntries)
 
@@ -684,11 +713,233 @@ test('integrated course preserves lesson navigation and synthetic saved progress
   assert.equal(store.get('sdet-course-v1:last'),'1-0')
   assert.equal(doc.getElementById('total').textContent,'1 / 5 done')
   assert.ok(doc.getElementById('captureBefore'))
+  assert.ok(doc.getElementById('bugReportOutput'))
  }finally{
   hooks.deregister()
   for(const [k,v] of Object.entries(prevGlobals)){
    if(v===undefined)delete globalThis[k]
    else globalThis[k]=v
   }
+ }
+})
+
+test('storefront markup exposes accessible local-only bug report controls without form submission',()=>{
+ const html=storefront(s=>`<pre>${s}</pre>`)
+ const sectionMatch=html.match(/<section class="reportPanel"[\s\S]*?<\/section>/)
+ assert.ok(sectionMatch,'expected reportPanel section in storefront markup')
+ const panel=sectionMatch[0]
+ assert.match(panel,/aria-labelledby="reportHeading"/)
+ assert.match(panel,/id="reportHeading"/)
+ assert.match(panel,/<label for="reportExplanation">/)
+ assert.match(panel,/<textarea id="reportExplanation"/)
+ assert.match(panel,/<label for="bugReportOutput">/)
+ assert.match(panel,/<textarea id="bugReportOutput"[^>]*readonly[^>]*aria-describedby="reportStatus"/)
+ assert.match(panel,/id="selectReport"[^>]*type="button"|type="button"[^>]*id="selectReport"/)
+ assert.match(panel,/id="copyReport"[^>]*type="button"|type="button"[^>]*id="copyReport"/)
+ assert.match(panel,/id="clearExplanation"[^>]*type="button"|type="button"[^>]*id="clearExplanation"/)
+ assert.match(panel,/id="reportStatus"[^>]*role="status"[^>]*aria-live="polite"/)
+ // No form or external submission mechanism in the bug report panel
+ assert.doesNotMatch(panel,/<form\b/i)
+ assert.doesNotMatch(panel,/\baction=/i)
+ assert.doesNotMatch(panel,/\bmethod=/i)
+ assert.doesNotMatch(panel,/type="submit"/i)
+})
+
+test('buildBugReport labels missing evidence, never invents observations, and distinguishes baseline from corrected retest',()=>{
+ // 1. Zero observations: all baskets missing, no $55.00/5500 invented
+ const empty=buildBugReport({baselineBySubtotal:new Map(),explanation:''})
+ assert.equal(empty.isComplete,false)
+ assert.equal(empty.baselineObservedCount,0)
+ assert.equal(empty.hasRetest,false)
+ assert.equal(empty.hasExplanation,false)
+ assert.equal(empty.missingItems.length,2)
+ assert.match(empty.text,/Steps to Reproduce:/)
+ assert.match(empty.text,/\$49\.99 \(4999 cents\): expected \$54\.99 \(5499 cents\) \| actual MISSING \(not observed\) \[MISSING EVIDENCE\]/)
+ assert.match(empty.text,/\$50\.00 \(5000 cents\): expected \$50\.00 \(5000 cents\) \| actual MISSING \(not observed\) \[MISSING EVIDENCE\]/)
+ assert.match(empty.text,/\$50\.01 \(5001 cents\): expected \$50\.01 \(5001 cents\) \| actual MISSING \(not observed\) \[MISSING EVIDENCE\]/)
+ assert.match(empty.text,/Learner Explanation:\nMISSING \(learner explanation not entered\)\./)
+ assert.match(empty.text,/Missing Evidence:\n- Baseline receipts missing for \$49\.99 \(4999 cents\), \$50\.00 \(5000 cents\), \$50\.01 \(5001 cents\)\n- Learner explanation not entered/)
+ assert.doesNotMatch(empty.text,/5500|\$55\.00/)
+
+ // 2. Partial baseline ($50.00 only, no explanation): shows observed cents and labels missing controls
+ const partial=buildBugReport({
+  baselineBySubtotal:new Map([[5000,5500]]),
+  baselineSource:'live',
+  explanation:'   '
+ })
+ assert.equal(partial.isComplete,false)
+ assert.equal(partial.baselineObservedCount,1)
+ assert.equal(partial.baselineDefectCount,1)
+ assert.match(partial.text,/\$50\.00 \(5000 cents\): expected \$50\.00 \(5000 cents\) \| actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+ assert.match(partial.text,/\$49\.99 \(4999 cents\): expected \$54\.99 \(5499 cents\) \| actual MISSING \(not observed\) \[MISSING EVIDENCE\]/)
+ assert.match(partial.text,/\$50\.01 \(5001 cents\): expected \$50\.01 \(5001 cents\) \| actual MISSING \(not observed\) \[MISSING EVIDENCE\]/)
+ assert.match(partial.text,/Impact:\n- Baseline defect: \$50\.00 \(5000 cents\) order is overcharged by \$5\.00 \(500 cents\) \(actual 5500 cents vs expected 5000 cents\)\..*unverified/)
+ assert.match(partial.text,/Missing Evidence:\n- Baseline receipts missing for \$49\.99 \(4999 cents\), \$50\.01 \(5001 cents\)\n- Learner explanation not entered/)
+
+ // 3. Complete baseline (3/3 baskets + learner explanation)
+ const complete=buildBugReport({
+  baselineBySubtotal:new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  baselineSource:'before-capture',
+  explanation:'Strict > 5000 charges 500 cents shipping at exactly 5000 cents.'
+ })
+ assert.equal(complete.isComplete,true)
+ assert.equal(complete.missingItems.length,0)
+ assert.equal(complete.uiState,'ready')
+ assert.match(complete.text,/\$49\.99 \(4999 cents\): expected \$54\.99 \(5499 cents\) \| actual \$54\.99 \(5499 cents\) \| diff 0 cents \[MATCH\]/)
+ assert.match(complete.text,/\$50\.00 \(5000 cents\): expected \$50\.00 \(5000 cents\) \| actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+ assert.match(complete.text,/\$50\.01 \(5001 cents\): expected \$50\.01 \(5001 cents\) \| actual \$50\.01 \(5001 cents\) \| diff 0 cents \[MATCH\]/)
+ assert.match(complete.text,/Retest Evidence \(After Fix\):\n- Not captured\./)
+ assert.match(complete.text,/isolating the defect to \$50\.00/)
+ assert.match(complete.text,/Learner Explanation:\nStrict > 5000 charges 500 cents shipping at exactly 5000 cents\./)
+ assert.match(complete.text,/Missing Evidence:\n- None \(all 3 baseline baskets and learner explanation recorded\)\./)
+
+ // 4. Partial corrected retest: preserves original baseline defect AND labels missing retest controls
+ const partialRetest=buildBugReport({
+  baselineBySubtotal:new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  retestBySubtotal:new Map([[5000,5000]]),
+  baselineSource:'before-capture',
+  explanation:'Fixed >= 5000 in pricing.mjs and retested $50.00.'
+ })
+ assert.equal(partialRetest.isComplete,false)
+ assert.equal(partialRetest.hasRetest,true)
+ assert.match(partialRetest.text,/Baseline Evidence \(Before Fix — original defect preserved\):/)
+ assert.match(partialRetest.text,/\$50\.00 \(5000 cents\): expected \$50\.00 \(5000 cents\) \| actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+ assert.match(partialRetest.text,/Retest Evidence \(After Fix — separate from Baseline\):/)
+ assert.match(partialRetest.text,/\$50\.00 \(5000 cents\): expected \$50\.00 \(5000 cents\) \| actual \$50\.00 \(5000 cents\) \| vs baseline -500 cents \[FIXED\]/)
+ assert.match(partialRetest.text,/\$49\.99 \(4999 cents\): expected \$54\.99 \(5499 cents\) \| actual MISSING \(not observed\) \[MISSING RETEST EVIDENCE\]/)
+ assert.match(partialRetest.text,/Missing Evidence:\n- Retest receipts missing for \$49\.99 \(4999 cents\), \$50\.01 \(5001 cents\)/)
+
+ // 5. Complete corrected retest: preserves original baseline defect and verifies fix separately
+ const verifiedRetest=buildBugReport({
+  baselineBySubtotal:new Map([[4999,5499],[5000,5500],[5001,5001]]),
+  retestBySubtotal:new Map([[4999,5499],[5000,5000],[5001,5001]]),
+  baselineSource:'before-capture',
+  explanation:'Changed > to >= in pricing.mjs; $50.00 dropped from 5500 to 5000 cents.'
+ })
+ assert.equal(verifiedRetest.isComplete,true)
+ assert.equal(verifiedRetest.uiState,'ready-verified')
+ assert.match(verifiedRetest.text,/Baseline Evidence \(Before Fix — original defect preserved\):/)
+ assert.match(verifiedRetest.text,/actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+ assert.match(verifiedRetest.text,/Retest Evidence \(After Fix — separate from Baseline\):/)
+ assert.match(verifiedRetest.text,/\$49\.99 \(4999 cents\): expected \$54\.99 \(5499 cents\) \| actual \$54\.99 \(5499 cents\) \| vs baseline 0 cents \[CONTROL UNCHANGED\]/)
+ assert.match(verifiedRetest.text,/\$50\.00 \(5000 cents\): expected \$50\.00 \(5000 cents\) \| actual \$50\.00 \(5000 cents\) \| vs baseline -500 cents \[FIXED\]/)
+ assert.match(verifiedRetest.text,/\$50\.01 \(5001 cents\): expected \$50\.01 \(5001 cents\) \| actual \$50\.01 \(5001 cents\) \| vs baseline 0 cents \[CONTROL UNCHANGED\]/)
+ assert.match(verifiedRetest.text,/Original baseline defect evidence is preserved above\./)
+ assert.match(verifiedRetest.text,/Missing Evidence:\n- None \(all 3 baseline baskets, all 3 retest baskets, and learner explanation recorded\)\./)
+})
+
+test('interactive storefront builds selectable plain-text report from real receipts, safely renders learner input, preserves baseline across corrected retest, and never submits externally',async()=>{
+ // Isolated corrected pricing fixture; starter pricing.mjs stays defective
+ const tempDir=mkdtempSync(join(tmpdir(),'sdet-s03-fixture-'))
+ let fixedQuote
+ try{
+  const starterSource=readFileSync(new URL('../docs/storefront/pricing.mjs',import.meta.url),'utf8')
+  const fixedSource=starterSource.replace('subtotalCents > FREE_SHIPPING_THRESHOLD_CENTS','subtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS')
+  assert.notEqual(fixedSource,starterSource)
+  const fixedFile=join(tempDir,'pricing.fixed.mjs')
+  writeFileSync(fixedFile,fixedSource,'utf8')
+  ;({quote:fixedQuote}=await import(pathToFileURL(fixedFile).href))
+ }finally{
+  rmSync(tempDir,{recursive:true,force:true})
+ }
+
+ let networkCalls=0
+ const prevFetch=globalThis.fetch
+ const prevXHR=globalThis.XMLHttpRequest
+ const prevNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator')
+ const copied=[]
+ const fakeClip={async writeText(text){copied.push(text)}}
+ try{
+  globalThis.fetch=()=>{networkCalls+=1;throw new Error('Unexpected fetch')}
+  globalThis.XMLHttpRequest=class{constructor(){networkCalls+=1;throw new Error('Unexpected XHR')}}
+  Object.defineProperty(globalThis,'navigator',{
+   configurable:true,
+   value:{sendBeacon:()=>{networkCalls+=1;return false}}
+  })
+
+  const h=createHarness({clip:fakeClip})
+
+  // Initial state: zero receipts observed -> no invented $55.00, missing evidence clearly labeled
+  assert.doesNotMatch(h.reportOutputEl.value,/5500|\$55\.00/)
+  assert.match(h.reportOutputEl.value,/MISSING \(not observed\)/)
+  assert.match(h.reportStatusEl.textContent,/Missing evidence:/i)
+
+  // Partial live observation ($50.00 only from starter pricing.mjs)
+  h.cart.dataset.quote=JSON.stringify(quote(5000))
+  h.frame.onload()
+  assert.match(h.reportOutputEl.value,/actual \$55\.00 \(5500 cents\)/)
+  assert.match(h.reportOutputEl.value,/\$49\.99 \(4999 cents\): expected \$54\.99 \(5499 cents\) \| actual MISSING \(not observed\)/)
+  assert.match(h.reportOutputEl.value,/\$50\.01 \(5001 cents\): expected \$50\.01 \(5001 cents\) \| actual MISSING \(not observed\)/)
+
+  // Complete live observation + unsafe HTML/script learner input rendered strictly as plain text
+  h.cart.dataset.quote=JSON.stringify(quote(4999))
+  h.observers.at(-1).trigger()
+  h.cart.dataset.quote=JSON.stringify(quote(5001))
+  h.observers.at(-1).trigger()
+  const unsafeInput='<script>alert("xss")</script> & <img src=x onerror=1> boundary > 5000'
+  h.reportExplanationEl.value=unsafeInput
+  h.reportExplanationEl.oninput()
+  assert.equal(h.reportOutputEl.children.length,0)
+  assert.ok(h.reportOutputEl.value.includes(unsafeInput))
+  assert.match(h.reportOutputEl.value,/Missing Evidence:\n- None \(all 3 baseline baskets and learner explanation recorded\)\./)
+  assert.equal(h.reportStatusEl.className,'match')
+
+  // Select text & copy report locally
+  h.selectReportBtn.onclick()
+  assert.equal(h.doc.activeElement,h.reportOutputEl)
+  assert.equal(h.reportOutputEl.selected,true)
+  assert.deepEqual(h.reportOutputEl.selectionRange,[0,h.reportOutputEl.value.length])
+  await h.copyReportBtn.onclick()
+  assert.equal(copied.length,1)
+  assert.equal(copied[0],h.reportOutputEl.value)
+  assert.match(h.reportStatusEl.textContent,/copied to clipboard/i)
+
+  // Capture before-fix baseline, reload, and run partial + complete corrected retest
+  h.captureBeforeBtn.onclick()
+  h.reloadShop.onclick()
+  // Baseline defect remains in report across reload
+  assert.match(h.reportOutputEl.value,/actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+  assert.match(h.reportOutputEl.value,/Retest Evidence \(After Fix\):\n- Not captured\./)
+
+  // Partial retest ($50.00 only)
+  h.cart.dataset.quote=JSON.stringify(fixedQuote(5000))
+  h.frame.onload()
+  h.captureAfterBtn.onclick()
+  assert.match(h.reportOutputEl.value,/Baseline Evidence \(Before Fix — original defect preserved\):/)
+  assert.match(h.reportOutputEl.value,/actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+  assert.match(h.reportOutputEl.value,/Retest Evidence \(After Fix — separate from Baseline\):/)
+  assert.match(h.reportOutputEl.value,/actual \$50\.00 \(5000 cents\) \| vs baseline -500 cents \[FIXED\]/)
+  assert.match(h.reportOutputEl.value,/\[MISSING RETEST EVIDENCE\]/)
+
+  // Complete retest (add both controls)
+  h.cart.dataset.quote=JSON.stringify(fixedQuote(4999))
+  h.observers.at(-1).trigger()
+  h.cart.dataset.quote=JSON.stringify(fixedQuote(5001))
+  h.observers.at(-1).trigger()
+  h.captureAfterBtn.onclick()
+  assert.match(h.reportOutputEl.value,/actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+  assert.match(h.reportOutputEl.value,/\$49\.99 \(4999 cents\):.*\[CONTROL UNCHANGED\]/)
+  assert.match(h.reportOutputEl.value,/\$50\.00 \(5000 cents\):.*\[FIXED\]/)
+  assert.match(h.reportOutputEl.value,/\$50\.01 \(5001 cents\):.*\[CONTROL UNCHANGED\]/)
+  assert.match(h.reportStatusEl.textContent,/original baseline defect preserved and retest fix verified/i)
+
+  // Clear explanation clears only explanation and labels it missing while preserving receipts
+  h.clearExplanationBtn.onclick()
+  assert.equal(h.reportExplanationEl.value,'')
+  assert.match(h.reportOutputEl.value,/Learner Explanation:\nMISSING \(learner explanation not entered\)\./)
+  assert.match(h.reportOutputEl.value,/actual \$55\.00 \(5500 cents\) \| diff \+500 cents \[MISMATCH\]/)
+
+  // Clipboard unavailable fallback selects text cleanly
+  const hNoClip=createHarness({clip:null})
+  await hNoClip.copyReportBtn.onclick()
+  assert.equal(hNoClip.reportOutputEl.selected,true)
+  assert.match(hNoClip.reportStatusEl.textContent,/Clipboard unavailable — report text selected/i)
+
+  assert.equal(networkCalls,0,'bug report workflow must never make external network submissions')
+ }finally{
+  globalThis.fetch=prevFetch
+  globalThis.XMLHttpRequest=prevXHR
+  if(prevNavigator)Object.defineProperty(globalThis,'navigator',prevNavigator)
+  else delete globalThis.navigator
  }
 })

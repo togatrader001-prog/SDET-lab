@@ -308,6 +308,227 @@ export function compareReceiptRuns(beforeBySubtotal=null,afterBySubtotal=null){
  }
 }
 
+const moneyCents=n=>money(n)+' ('+n+' cents)'
+const signedCents=n=>(n>0?'+':'')+n+' cents'
+
+export function buildBugReport({
+ baselineBySubtotal=null,
+ retestBySubtotal=null,
+ baselineSource='live',
+ explanation=''
+}={}){
+ const hasRetest=retestBySubtotal!==null&&retestBySubtotal!==undefined
+ const hasAnyBaseline=BASKETS.some(b=>readReceipt(baselineBySubtotal,b.subtotal)!==null)
+ const comparison=compareReceiptRuns(
+  hasAnyBaseline||hasRetest?(baselineBySubtotal??new Map()):null,
+  hasRetest?retestBySubtotal:null
+ )
+ const learnerExplanation=typeof explanation==='string'?explanation.replace(/\r\n?/g,'\n').trim():''
+ const hasExplanation=learnerExplanation.length>0
+ const baselineObserved=comparison.rows.filter(r=>r.beforeObserved)
+ const baselineMissing=comparison.rows.filter(r=>!r.beforeObserved)
+ const baselineDefects=baselineObserved.filter(r=>r.before!==r.promised)
+ const baselineMatches=baselineObserved.filter(r=>r.before===r.promised)
+ const retestObserved=hasRetest?comparison.rows.filter(r=>r.afterObserved):[]
+ const retestMissing=hasRetest?comparison.rows.filter(r=>!r.afterObserved):[]
+ const retestRegressed=hasRetest?comparison.rows.filter(r=>r.status==='regressed'):[]
+ const retestFailing=hasRetest?comparison.rows.filter(r=>r.status==='still-failing'||r.status==='changed-mismatch'):[]
+
+ const missingItems=[]
+ if(baselineMissing.length>0){
+  missingItems.push('Baseline receipts missing for '+baselineMissing.map(r=>moneyCents(r.subtotal)).join(', '))
+ }
+ if(hasRetest&&retestMissing.length>0){
+  missingItems.push('Retest receipts missing for '+retestMissing.map(r=>moneyCents(r.subtotal)).join(', '))
+ }
+ if(!hasExplanation){
+  missingItems.push('Learner explanation not entered')
+ }
+ const isComplete=missingItems.length===0
+
+ let statusLine=''
+ if(hasRetest){
+  const basePart=baselineDefects.length>0
+   ?'Original defect reproduced in baseline ('+baselineObserved.length+'/'+BASKETS.length+' observed; mismatch at '+baselineDefects.map(r=>r.label).join(', ')+')'
+   :baselineObserved.length>0
+    ?'Baseline ('+baselineObserved.length+'/'+BASKETS.length+' observed; no baseline mismatch)'
+    :'Baseline missing (0/'+BASKETS.length+' observed)'
+  const retestPart=comparison.overallStatus==='verified'
+   ?'Retest verified fix ('+comparison.passedCount+'/'+BASKETS.length+')'
+   :comparison.overallStatus==='incomplete'
+    ?'Retest incomplete ('+comparison.passedCount+'/'+BASKETS.length+' verified; missing evidence)'
+    :comparison.overallStatus==='regressed'
+     ?'Retest regressed ('+retestRegressed.map(r=>r.label).join(', ')+')'
+     :comparison.overallStatus==='mismatch'
+      ?'Retest still mismatched ('+retestFailing.map(r=>r.label).join(', ')+')'
+      :'Retest recorded ('+retestObserved.length+'/'+BASKETS.length+' observed)'
+  statusLine=basePart+' · '+retestPart+(hasExplanation?'':' · Explanation missing')
+ }else if(baselineObserved.length===0){
+  statusLine='Incomplete evidence (0/'+BASKETS.length+' baseline baskets observed)'+(hasExplanation?'':' · Explanation missing')
+ }else if(baselineMissing.length>0){
+  statusLine='Partial baseline ('+baselineObserved.length+'/'+BASKETS.length+' baskets observed'
+   +(baselineDefects.length>0?'; mismatch at '+baselineDefects.map(r=>r.label).join(', '):'; no mismatch observed yet')
+   +'; missing '+baselineMissing.map(r=>r.label).join(', ')+')'
+   +(hasExplanation?'':' · Explanation missing')
+ }else if(baselineDefects.length>0){
+  statusLine='Defect reproduced in baseline ('+baselineObserved.length+'/'+BASKETS.length+' baskets observed; mismatch at '+baselineDefects.map(r=>r.label).join(', ')+')'
+   +(hasExplanation?'':' · Explanation missing')
+ }else{
+  statusLine='Complete baseline ('+baselineObserved.length+'/'+BASKETS.length+' baskets observed; no shipping mismatch observed)'
+   +(hasExplanation?'':' · Explanation missing')
+ }
+
+ const steps=['1. Serve the local site over HTTP and open docs/storefront/index.html (or Lesson 01 Storefront).']
+ if(baselineObserved.length===0){
+  steps.push('2. Try the quick baskets ($49.99 / 4999 cents, $50.00 / 5000 cents, $50.01 / 5001 cents) and inspect each cart receipt total (no receipts observed yet).')
+  steps.push('3. Compare each observed receipt total in cents against the shipping promise above.')
+ }else{
+  const observedList=baselineObserved.map(r=>moneyCents(r.subtotal)).join(', ')
+  steps.push('2. Select '+(baselineObserved.length===1?'the observed quick basket: ':'each observed quick basket: ')+observedList+', and inspect the cart receipt total.')
+  if(baselineMissing.length>0){
+   steps.push('3. Also test the untried quick '+(baselineMissing.length===1?'basket: ':'baskets: ')+baselineMissing.map(r=>moneyCents(r.subtotal)).join(', ')+' to complete baseline evidence.')
+   steps.push('4. Compare each observed receipt total in cents against the shipping promise above.')
+  }else{
+   steps.push('3. Compare each observed receipt total in cents against the shipping promise above.')
+  }
+ }
+ if(hasRetest){
+  const retestList=retestObserved.length>0
+   ?retestObserved.map(r=>moneyCents(r.subtotal)).join(', ')
+   :'the quick baskets'
+  steps.push((steps.length+1)+'. Retest after fix: update docs/storefront/pricing.mjs, reload the store, repeat '+retestList+', and capture after-fix receipts to compare against the preserved baseline.')
+ }
+
+ const baselineHeading=hasRetest&&baselineDefects.length>0
+  ?'Baseline Evidence (Before Fix — original defect preserved):'
+  :baselineSource==='before-capture'
+   ?'Baseline Evidence (Before Fix — captured baseline):'
+   :baselineObserved.length>0
+    ?'Baseline Evidence (Before Fix — live store readings):'
+    :'Baseline Evidence (Before Fix — no receipts observed yet):'
+
+ const baselineLines=comparison.rows.map(row=>{
+  if(!row.beforeObserved){
+   return '- '+moneyCents(row.subtotal)+': expected '+moneyCents(row.promised)+' | actual MISSING (not observed) [MISSING EVIDENCE]'
+  }
+  const diff=row.before-row.promised
+  return '- '+moneyCents(row.subtotal)+': expected '+moneyCents(row.promised)+' | actual '+moneyCents(row.before)+' | diff '+signedCents(diff)+' ['+(diff===0?'MATCH':'MISMATCH')+']'
+ })
+
+ const retestLines=hasRetest
+  ?[
+   'Retest Evidence (After Fix — separate from Baseline):',
+   ...comparison.rows.map(row=>{
+    if(!row.afterObserved){
+     return '- '+moneyCents(row.subtotal)+': expected '+moneyCents(row.promised)+' | actual MISSING (not observed) [MISSING RETEST EVIDENCE]'
+    }
+    if(!row.beforeObserved){
+     const diff=row.after-row.promised
+     return '- '+moneyCents(row.subtotal)+': expected '+moneyCents(row.promised)+' | actual '+moneyCents(row.after)+' | diff '+signedCents(diff)+' ['+(diff===0?'MATCHES RULE / MISSING BASELINE':'MISMATCH / MISSING BASELINE')+']'
+    }
+    const tag=row.status==='fixed'
+     ?'FIXED'
+     :row.status==='unchanged-pass'
+      ?'CONTROL UNCHANGED'
+      :row.status==='regressed'
+       ?'REGRESSED'
+       :row.status==='still-failing'
+        ?'STILL MISMATCHED'
+        :'CHANGED MISMATCH'
+    return '- '+moneyCents(row.subtotal)+': expected '+moneyCents(row.promised)+' | actual '+moneyCents(row.after)+' | vs baseline '+signedCents(row.delta)+' ['+tag+']'
+   }),
+   'Retest summary: '+comparison.summary
+  ]
+  :['Retest Evidence (After Fix):','- Not captured.']
+
+ const impactLines=[]
+ if(baselineDefects.length>0){
+  const defectDesc=baselineDefects.map(r=>{
+   const diff=r.before-r.promised
+   const dir=diff>0?'overcharged':'undercharged'
+   return moneyCents(r.subtotal)+' order is '+dir+' by '+moneyCents(Math.abs(diff))+' (actual '+r.before+' cents vs expected '+r.promised+' cents)'
+  }).join('; ')
+  const scopeNote=baselineMissing.length>0
+   ?' Impact on untried basket'+(baselineMissing.length===1?'':'s')+' ('+baselineMissing.map(r=>r.label).join(', ')+') is unverified because baseline evidence is missing.'
+   :baselineMatches.length>0
+    ?' Observed control'+(baselineMatches.length===1?'':'s')+' ('+baselineMatches.map(r=>r.label).join(', ')+') match expected totals, isolating the defect to '+baselineDefects.map(r=>r.label).join(', ')+'.'
+    :''
+  impactLines.push('- Baseline defect: '+defectDesc+'.'+scopeNote)
+ }else if(baselineObserved.length===0){
+  impactLines.push('- Unverified: no baseline store receipts have been observed yet. Try the baskets in the store before reporting customer impact.')
+ }else if(baselineMissing.length>0){
+  impactLines.push('- No defect observed in tested baseline basket'+(baselineObserved.length===1?'':'s')+' ('+baselineObserved.map(r=>r.label).join(', ')+'); impact on missing basket'+(baselineMissing.length===1?'':'s')+' ('+baselineMissing.map(r=>r.label).join(', ')+') is unverified.')
+ }else{
+  impactLines.push('- No shipping discrepancy observed across all 3 baseline baskets (4999, 5000, 5001 cents).')
+ }
+ if(hasRetest){
+  impactLines.push('- Retest outcome: '+comparison.summary+(baselineDefects.length>0?' Original baseline defect evidence is preserved above.':''))
+ }
+
+ const missingLines=missingItems.length>0
+  ?missingItems.map(item=>'- '+item)
+  :[hasRetest
+   ?'- None (all 3 baseline baskets, all 3 retest baskets, and learner explanation recorded).'
+   :'- None (all 3 baseline baskets and learner explanation recorded).']
+
+ const text=[
+  'BUG REPORT: Field Supply Storefront Shipping Boundary',
+  'Status: '+statusLine,
+  'Target: docs/storefront/index.html (pricing logic: docs/storefront/pricing.mjs)',
+  'Rule: $5.00 (500 cents) shipping below $50.00 (5000 cents); $0.00 (0 cents) free shipping at $50.00 (5000 cents) or more.',
+  '',
+  'Steps to Reproduce:',
+  ...steps,
+  '',
+  baselineHeading,
+  ...baselineLines,
+  '',
+  ...retestLines,
+  '',
+  'Impact:',
+  ...impactLines,
+  '',
+  'Learner Explanation:',
+  hasExplanation?learnerExplanation:'MISSING (learner explanation not entered).',
+  '',
+  'Missing Evidence:',
+  ...missingLines
+ ].join('\n')
+
+ const uiState=isComplete&&hasRetest&&comparison.verifiedFix
+  ?'ready-verified'
+  :isComplete&&!hasRetest&&baselineDefects.length>0
+   ?'ready'
+   :missingItems.length>0||(hasRetest&&(comparison.overallStatus==='regressed'||comparison.overallStatus==='mismatch'))
+    ?'warning'
+    :'neutral'
+
+ const uiStatus=missingItems.length>0
+  ?'Draft updated (local only) · Missing evidence: '+missingItems.join('; ')+'.'
+  :hasRetest&&comparison.verifiedFix
+   ?'Complete local report ready: original baseline defect preserved and retest fix verified ('+comparison.passedCount+' / '+BASKETS.length+').'
+   :hasRetest
+    ?'Local report updated: baseline preserved · '+comparison.summary
+    :baselineDefects.length>0
+     ?'Complete local bug report ready ('+baselineObserved.length+' / '+BASKETS.length+' baseline baskets + explanation).'
+     :'Local report updated ('+baselineObserved.length+' / '+BASKETS.length+' baseline baskets + explanation; no mismatch observed).'
+
+ return {
+  text,
+  comparison,
+  baselineSource:baselineObserved.length>0?baselineSource:'none',
+  baselineObservedCount:baselineObserved.length,
+  baselineDefectCount:baselineDefects.length,
+  hasRetest,
+  retestObservedCount:retestObserved.length,
+  hasExplanation,
+  missingItems,
+  isComplete,
+  uiState,
+  uiStatus
+ }
+}
+
 export function storefront(code){
  return `<article class="storeLesson">
  <div class="between"><h2>1. Reproduce the complaint</h2><a href="./storefront/index.html" target="_blank" rel="noopener">Full store ↗</a></div>
@@ -366,6 +587,22 @@ export function storefront(code){
  </section>
  <div class="between"><p id="shopStatus" role="status">Opening the store…</p><button id="reloadShop" type="button">Reload store ↻</button></div>
  <iframe id="shopFrame" title="Field Supply shopping cart"></iframe>
+ <section class="reportPanel" aria-labelledby="reportHeading">
+  <div class="between">
+   <h3 id="reportHeading">Prepare a reproducible bug report</h3>
+   <span class="predictRule">Local plain-text draft · never submitted</span>
+  </div>
+  <label for="reportExplanation">Your explanation (what failed and why)</label>
+  <textarea id="reportExplanation" rows="2" placeholder="Explain what the $50.00 receipt showed and why the rule failed."></textarea>
+  <div class="reportActions">
+   <button type="button" id="selectReport">Select text</button>
+   <button type="button" id="copyReport">Copy report</button>
+   <button type="button" id="clearExplanation">Clear explanation</button>
+   <p id="reportStatus" role="status" aria-live="polite"></p>
+  </div>
+  <label for="bugReportOutput">Selectable plain-text bug report</label>
+  <textarea id="bugReportOutput" readonly rows="12" aria-describedby="reportStatus"></textarea>
+ </section>
  <div class="storeSteps">
  <div><h2>2. Test the same code</h2>
  <p>Open <b>docs/storefront</b> in VS Code. The cart in <a href="./storefront/ui.mjs" target="_blank" rel="noopener">ui.mjs</a> and the <a href="./storefront/pricing.test.mjs" target="_blank" rel="noopener">Node test</a> both import <a href="./storefront/pricing.mjs" target="_blank" rel="noopener">pricing.mjs</a>.</p>
@@ -381,7 +618,7 @@ export function storefront(code){
  </article>`
 }
 
-export function connectStore({doc=document,loc=location,Observer=MutationObserver}={}){
+export function connectStore({doc=document,loc=location,Observer=MutationObserver,clip=globalThis.navigator?.clipboard}={}){
  const frame=doc.getElementById('shopFrame')
  const status=doc.getElementById('shopStatus')
  const evidence=doc.getElementById('basketEvidence')
@@ -393,6 +630,12 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
  const clearCompareBtn=doc.getElementById('clearComparison')
  const compareStageEl=doc.getElementById('compareStage')
  const compareSummaryEl=doc.getElementById('compareSummary')
+ const reportExplanationEl=doc.getElementById('reportExplanation')
+ const reportOutputEl=doc.getElementById('bugReportOutput')
+ const reportStatusEl=doc.getElementById('reportStatus')
+ const selectReportBtn=doc.getElementById('selectReport')
+ const copyReportBtn=doc.getElementById('copyReport')
+ const clearExplanationBtn=doc.getElementById('clearExplanation')
  const promises=new Map(BASKETS.map(b=>[b.subtotal,b.promised]))
  const observed=new Map()
  let checked=false
@@ -481,7 +724,45 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
    }
   }
   updateCompareStage()
+  renderBugReport()
   return report
+ }
+
+ function renderBugReport({notice='',noticeClass=''}={}){
+  const baselineSource=beforeCapture?'before-capture':'live'
+  const baselineMap=beforeCapture?beforeCapture.receipts:observed
+  const retestMap=afterCapture?afterCapture.receipts:null
+  const explanation=reportExplanationEl?reportExplanationEl.value:''
+  const report=buildBugReport({
+   baselineBySubtotal:baselineMap,
+   retestBySubtotal:retestMap,
+   baselineSource,
+   explanation
+  })
+  if(reportOutputEl)reportOutputEl.value=report.text
+  if(reportStatusEl){
+   if(notice){
+    reportStatusEl.textContent=notice
+    reportStatusEl.className=noticeClass||'predictDetail'
+   }else{
+    reportStatusEl.textContent=report.uiStatus
+    reportStatusEl.className=report.uiState==='ready'||report.uiState==='ready-verified'
+     ?'match'
+     :report.uiState==='warning'
+      ?'predictMismatch'
+      :'predictDetail'
+   }
+  }
+  return report
+ }
+
+ function selectReportText(){
+  if(!reportOutputEl)return
+  if(typeof reportOutputEl.focus==='function')reportOutputEl.focus()
+  if(typeof reportOutputEl.select==='function')reportOutputEl.select()
+  else if(typeof reportOutputEl.setSelectionRange==='function'){
+   reportOutputEl.setSelectionRange(0,reportOutputEl.value.length)
+  }
  }
 
  function renderPredictions({focusInvalid=false}={}){
@@ -626,6 +907,50 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
   }
  }
 
+ if(reportExplanationEl){
+  reportExplanationEl.oninput=()=>{
+   renderBugReport()
+  }
+ }
+
+ if(selectReportBtn){
+  selectReportBtn.onclick=()=>{
+   renderBugReport({
+    notice:'Report text selected — press Ctrl+C (or Cmd+C) to copy locally.',
+    noticeClass:'match'
+   })
+   selectReportText()
+  }
+ }
+
+ if(copyReportBtn){
+  copyReportBtn.onclick=async()=>{
+   const report=renderBugReport()
+   if(clip&&typeof clip.writeText==='function'){
+    try{
+     await clip.writeText(report.text)
+     if(reportStatusEl){
+      reportStatusEl.textContent='Report copied to clipboard (local only, never submitted).'
+      reportStatusEl.className='match'
+     }
+     return
+    }catch{}
+   }
+   selectReportText()
+   if(reportStatusEl){
+    reportStatusEl.textContent='Clipboard unavailable — report text selected; press Ctrl+C (or Cmd+C) to copy.'
+    reportStatusEl.className='predictDetail'
+   }
+  }
+ }
+
+ if(clearExplanationBtn){
+  clearExplanationBtn.onclick=()=>{
+   if(reportExplanationEl)reportExplanationEl.value=''
+   renderBugReport({notice:'Explanation cleared. Draft updated locally.',noticeClass:'predictDetail'})
+  }
+ }
+
  function load(){
   loadGeneration+=1
   const currentGeneration=loadGeneration
@@ -677,6 +1002,7 @@ export function connectStore({doc=document,loc=location,Observer=MutationObserve
     status.textContent+=expected===total?' · Matches the rule':' · Expected '+money(expected)
     if(checked)renderPredictions()
     updateCompareStage()
+    renderBugReport()
    }
    new Observer(update).observe(cart,{attributes:true,attributeFilter:['data-quote']})
    update()
